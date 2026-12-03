@@ -14,7 +14,7 @@
 import type { LucideIcon } from 'lucide-react';
 import {
     FilePlus, FolderOpen, Save, SaveAll, Download, Search, Users, CheckSquare, GitCompare,
-    Eraser, Keyboard, Info, Link2, RefreshCw, GitBranch, Network, HardDrive, Settings2,
+    Eraser, Keyboard, Info, Link2, RefreshCw, GitBranch, Network, HardDrive, Settings2, Shield, LayoutDashboard,
 } from 'lucide-react';
 import type { WorkspaceKind } from '../../types/machine';
 
@@ -106,12 +106,20 @@ export const MACHINE_TABS: RibbonTab[] = [
     },
     {
         id: 'analysis', step: 3, label: 'Analysis', route: '/dashboard', next: 'export',
-        hint: 'See the machine as a whole: size, development time, risks and reuse.',
-        groups: [],
+        hint: 'What this machine changes against the code base (not approved), its risks, readiness, effort and hardware; its IEC 62443 zones, conduits and security levels.',
+        groups: [
+            {
+                label: 'View',
+                cmds: [
+                    { id: 'nav:/dashboard', label: 'Overview', icon: LayoutDashboard, tip: 'Deviations, risks, readiness, effort, hardware' },
+                    { id: 'nav:/security', label: 'Cybersecurity', icon: Shield, tip: 'IEC 62443: zones, conduits, target security levels, checks and the 62443-3-3 checklist' },
+                ],
+            },
+        ],
     },
     {
         id: 'export', step: 4, label: 'Verify and export', route: '/export',
-        hint: 'First verify the project, then generate the PLC code and documents with the cards below.',
+        hint: 'Check the project, then generate the PLC code and the documents.',
         groups: [
             {
                 label: 'Checks',
@@ -138,10 +146,11 @@ export const CODEBASE_TABS: RibbonTab[] = [
                 ],
             },
             {
-                label: 'Import from the PLC',
+                label: 'Import into the code base',
                 cmds: [
                     { id: 'data:import-tia', label: 'TIA Portal', icon: Download, tip: 'Add the blocks and the hardware of a TIA Portal project to the code base' },
                     { id: 'data:import-l5x', label: 'Studio 5000 (.L5X)', icon: Download, tip: 'Add the blocks and the hardware of an .L5X file to the code base' },
+                    { id: 'codebase:import-json', label: 'AMA JSON', icon: Download, tip: 'Add the blocks and the hardware of an AMA JSON (or Git ZIP) made by someone else to the code base, as Draft' },
                 ],
             },
         ],
@@ -156,11 +165,16 @@ export const CODEBASE_TABS: RibbonTab[] = [
         hint: 'The standard hardware and software of this code base (SBOM) and its network topology. Import them from a PLC project or add them by hand: a machine starts from this and can change it.',
         groups: [
             {
-                label: 'Import from the PLC',
+                label: 'Import into the code base',
                 cmds: [
                     { id: 'data:import-tia', label: 'TIA Portal', icon: Download, tip: 'Add the blocks and the hardware of a TIA Portal project to the code base' },
                     { id: 'data:import-l5x', label: 'Studio 5000 (.L5X)', icon: Download, tip: 'Add the blocks and the hardware of an .L5X file to the code base' },
+                    { id: 'codebase:import-json', label: 'AMA JSON', icon: Download, tip: 'Add the blocks and the hardware of an AMA JSON (or Git ZIP) made by someone else to the code base, as Draft' },
                 ],
+            },
+            {
+                label: 'Security',
+                cmds: [{ id: 'nav:/security', label: 'Cybersecurity', icon: Shield, tip: 'IEC 62443 zones, conduits and target security levels of the reference hardware' }],
             },
         ],
     },

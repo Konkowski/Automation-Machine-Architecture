@@ -7,6 +7,7 @@ import type {
     Variable, Alarm, IOSignal, DFMEAEntry, BlockBase,
     AssemblyProject, AssemblyNode
 } from '../types/machine';
+import { buildFds, fdsToMarkdown, type FdsOptions } from './fds';
 
 /** Generate a unique ID */
 export function generateId(): string {
@@ -286,385 +287,9 @@ export function generateFBCallingCode(entity: BlockBase, library: FunctionBlock[
 
 // ─── FDS Generation (Assembly-based) ────────────────────
 
-export function generateFDS(assembly: AssemblyProject, db: EntityDB): string {
-    // ── deterministic ASCII-figure helpers (render inside ``` fences) ──
-    const rep = (ch: string, n: number) => ch.repeat(Math.max(0, n));
-    const center = (s: string, w: number) => {
-        s = (s || '').slice(0, w);
-        const pad = w - s.length, l = Math.floor(pad / 2);
-        return rep(' ', l) + s + rep(' ', pad - l);
-    };
-    const bar = (label: string, value: number, max: number, width = 24) => {
-        const f = max > 0 ? Math.round((value / max) * width) : 0;
-        return `${label.padEnd(16)}│${rep('█', f)}${rep('░', width - f)}│ ${value}`;
-    };
-    const boxGrid = (items: { title: string; sub?: string }[], perRow = 3, cw = 22): string[] => {
-        if (items.length === 0) return ['(none)'];
-        const out: string[] = [];
-        for (let i = 0; i < items.length; i += perRow) {
-            const row = items.slice(i, i + perRow);
-            out.push(row.map(() => '┌' + rep('─', cw) + '┐').join('  '));
-            out.push(row.map(it => '│' + center(it.title, cw) + '│').join('  '));
-            out.push(row.map(it => '│' + center(it.sub || '', cw) + '│').join('  '));
-            out.push(row.map(() => '└' + rep('─', cw) + '┘').join('  '));
-        }
-        return out;
-    };
-
-    // ── collect assembled entities + stats for the visual dashboard ────
-    const assembled: BlockBase[] = [];
-    const levelCounts: Record<string, number> = { UN: 0, EM: 0, CM: 0 };
-    const walkStats = (nodes: AssemblyNode[]) => {
-        for (const n of nodes) {
-            const e = findEntityById(db, n.refId);
-            if (e) { assembled.push(e); if (levelCounts[e.level] !== undefined) levelCounts[e.level]++; }
-            walkStats(n.children);
-        }
-    };
-    walkStats(assembly.tree);
-
-    const ioByType: Record<string, number> = { DI: 0, DO: 0, AI: 0, AO: 0, Frequency: 0 };
-    const almByLevel: Record<string, number> = { Warning: 0, Alarm: 0, Fault: 0, Safety: 0 };
-    let plcH = 0, hmiH = 0, commH = 0;
-    const dfmeaAll: { mode: string; rpn: number; owner: string }[] = [];
-    for (const e of assembled) {
-        for (const io of e.io || []) if (ioByType[io.signalType] !== undefined) ioByType[io.signalType]++;
-        for (const a of e.alarms || []) if (almByLevel[a.level] !== undefined) almByLevel[a.level]++;
-        const dt = (e as any).devTimes || {};
-        plcH += dt.plcHours || 0; hmiH += dt.hmiHours || 0; commH += dt.commissioningHours || 0;
-        for (const d of e.dfmea || []) dfmeaAll.push({ mode: d.failureMode, rpn: d.rpn || d.severity * d.occurrence * d.detection, owner: e.name });
-    }
-    const totalIO = Object.values(ioByType).reduce((a, b) => a + b, 0);
-    const totalAlm = Object.values(almByLevel).reduce((a, b) => a + b, 0);
-    const genDate = `${new Date().toLocaleDateString('it-IT')} ${new Date().toLocaleTimeString('it-IT')}`;
-
-    const lines: string[] = [
-        `<div align="center">`,
-        ``,
-        `# 🛠️ ${assembly.name}`,
-        ``,
-        `### Functional Design Specification · FDS`,
-        ``,
-        `\`ISA-88\` · \`PackML\` · \`IEC 62443\` · \`SCL\` · \`v${assembly.version}\``,
-        ``,
-        `</div>`,
-        ``,
-        `> ${assembly.description || 'No description.'}`,
-        assembly.secondaryDescription ? `>\n> _${assembly.secondaryDescription}_` : ``,
-        ``,
-        `<a id="top"></a>`,
-        ``,
-        `| 📋 Project | 🔖 Version | 📅 Generated | 🧩 Modules | 🔌 I/O | ⚠️ Alarms |`,
-        `|:---|:---:|:---:|:---:|:---:|:---:|`,
-        `| **${assembly.name}** | \`v${assembly.version}\` | ${genDate} | ${levelCounts.UN} UN · ${levelCounts.EM} EM · ${levelCounts.CM} CM | ${totalIO} | ${totalAlm} |`,
-        ``,
-        `## 📑 Contents`,
-        ``,
-        `1. [🗂️ Module Tree (ISA-88)](#sec-1)`,
-        `2. [📊 Cruscotto Visivo](#sec-2)`,
-        `3. [📝 Module Specification Details](#sec-3)`,
-        `4. [🌐 Industrial Network and Cybersecurity](#sec-4)`,
-        ``,
-        `---`,
-        ``,
-        `<a id="sec-1"></a>`,
-        ``,
-        `## 1. 🗂️ Module Tree (ISA-88)`,
-        ``,
-        `The machine hierarchy follows the **ISA-88** standard — Unit (UN) → Equipment Module (EM) → Control Module (CM):`,
-        ``,
-        `\`\`\``,
-    ];
-
-    // Helper to generate recursive ASCII tree
-    function buildAsciiTree(nodes: AssemblyNode[], prefix = ''): string {
-        let result = '';
-        nodes.forEach((node, idx) => {
-            const entity = findEntityById(db, node.refId);
-            const typeName = entity ? entity.name : node.refId;
-            const name = node.label && node.label !== typeName ? `${node.label} (${typeName})` : typeName;
-            const params = (node.params || []).filter(p => p.name).map(p => `${p.name}=${p.value}${p.unit ? ' ' + p.unit : ''}`).join(', ');
-            const level = entity ? entity.level : node.level;
-            const isLast = idx === nodes.length - 1;
-            const connector = isLast ? '└── ' : '├── ';
-            result += `${prefix}${connector}[${level}] ${name}${params ? `  {${params}}` : ''}\n`;
-            if (node.children && node.children.length > 0) {
-                const nextPrefix = prefix + (isLast ? '    ' : '│   ');
-                result += buildAsciiTree(node.children, nextPrefix);
-            }
-        });
-        return result;
-    }
-
-    lines.push(buildAsciiTree(assembly.tree));
-    lines.push(`\`\`\``);
-    lines.push(``);
-    lines.push(`---`);
-    lines.push(``);
-
-    // ── SECTION 2: VISUAL DASHBOARD (deterministic ASCII figures) ──────
-    lines.push(`<a id="sec-2"></a>`);
-    lines.push(``);
-    lines.push(`## 2. 📊 Cruscotto Visivo`);
-    lines.push(``);
-
-    // 2.a Architecture block diagram: OB Main → each Unit → its sub-modules
-    lines.push(`### 🗺️ Architecture Diagram`);
-    lines.push(``);
-    lines.push('```');
-    const cw = 22;
-    const vbox = (label: string) => {
-        lines.push('┌' + rep('─', cw) + '┐');
-        lines.push('│' + center(label, cw) + '│');
-        lines.push('└' + rep('─', cw) + '┘');
-    };
-    const stem = () => lines.push(rep(' ', Math.floor(cw / 2)) + '│');
-    vbox('OB Main (cyclic)');
-    for (const root of assembly.tree) {
-        const rEnt = findEntityById(db, root.refId);
-        stem();
-        vbox(rEnt ? `[${rEnt.level}] ${rEnt.name}` : root.refId);
-        const kids = root.children.map(c => {
-            const e = findEntityById(db, c.refId);
-            return { title: e ? `[${e.level}] ${e.name}` : c.refId };
-        });
-        if (kids.length) {
-            stem();
-            lines.push(rep(' ', Math.floor(cw / 2)) + '▼  sub-modules');
-            lines.push(...boxGrid(kids, 3, cw));
-        }
-    }
-    lines.push('```');
-    lines.push(``);
-
-    // 2.b Bar charts
-    lines.push(`### 🔌 I/O distribution`);
-    lines.push('```');
-    if (totalIO === 0) lines.push('(no I/O signals)');
-    else {
-        const maxIO = Math.max(...Object.values(ioByType));
-        for (const [k, v] of Object.entries(ioByType)) if (v > 0) lines.push(bar(k, v, maxIO));
-    }
-    lines.push('```');
-    lines.push(``);
-
-    lines.push(`### ⚠️ Alarms by Level`);
-    lines.push('```');
-    if (totalAlm === 0) lines.push('(no alarms)');
-    else {
-        const maxAlm = Math.max(...Object.values(almByLevel));
-        for (const [k, v] of Object.entries(almByLevel)) if (v > 0) lines.push(bar(k, v, maxAlm));
-    }
-    lines.push('```');
-    lines.push(``);
-
-    if (plcH || hmiH || commH) {
-        lines.push(`### ⏱️ Estimated Development Effort (hours)`);
-        lines.push('```');
-        const maxH = Math.max(plcH, hmiH, commH);
-        lines.push(bar('PLC', plcH, maxH));
-        lines.push(bar('HMI', hmiH, maxH));
-        lines.push(bar('Commissioning', commH, maxH));
-        lines.push(rep('─', 45));
-        lines.push(`${'TOTALE'.padEnd(16)}  ${plcH + hmiH + commH} h`);
-        lines.push('```');
-        lines.push(``);
-    }
-
-    if (dfmeaAll.length) {
-        const top = [...dfmeaAll].sort((a, b) => b.rpn - a.rpn).slice(0, 8);
-        const maxRpn = Math.max(...top.map(d => d.rpn), 1);
-        lines.push(`### 🛡️ DFMEA Risk Profile (RPN — top ${top.length})`);
-        lines.push('```');
-        for (const d of top) lines.push(bar(d.mode.slice(0, 16), d.rpn, maxRpn));
-        lines.push('```');
-        lines.push(`> RPN = Severity × Occurrence × Detection. High values = mitigation priority.`);
-        lines.push(``);
-    }
-
-    lines.push(`---`);
-    lines.push(``);
-
-    // ── SECTION 3: MODULE DETAIL ───────────────────────────────────────
-    lines.push(`<a id="sec-3"></a>`);
-    lines.push(``);
-    lines.push(`## 3. 📝 Module Specification Details`);
-    lines.push(`Variables, physical I/O signals, alarms, DFMEA matrices and development times for each assembled module. _Expand each module for details._`);
-    lines.push(``);
-
-    function writeNode(node: AssemblyNode, depth: number) {
-        const entity = findEntityById(db, node.refId);
-        if (!entity) return;
-        const summary = entity.description ? ` — ${entity.description.split('\n')[0].slice(0, 70)}` : '';
-
-        lines.push(`<details${depth === 0 ? ' open' : ''}>`);
-        lines.push(`<summary>🔹 <b>[${entity.level}] ${entity.name}</b>${summary}</summary>`);
-        lines.push(``);
-        lines.push(`**Description:** ${entity.description || '*No description.*'}`);
-
-        // Development Times
-        const devTimes = (entity as any).devTimes || { plcHours: 0, hmiHours: 0, commissioningHours: 0 };
-        if (devTimes.plcHours > 0 || devTimes.hmiHours > 0 || devTimes.commissioningHours > 0) {
-            lines.push(`* **Estimated Development Time:** 💻 PLC: \`${devTimes.plcHours}h\` | 🖥️ HMI: \`${devTimes.hmiHours}h\` | 🔧 Commissioning: \`${devTimes.commissioningHours}h\``);
-        }
-
-        // Assigned FBs
-        const fbIds = 'assignedFBs' in entity ? (entity as any).assignedFBs : [];
-        if (fbIds.length > 0) {
-            const fbNames = fbIds.map((id: string) => db.library.find(f => f.id === id)?.name || id).join(', ');
-            lines.push(`* **Assigned Function Blocks (FB):** \`${fbNames}\``);
-        }
-        lines.push(``);
-
-        // Variables Table
-        if (entity.variables && entity.variables.length > 0) {
-            lines.push(`#### 📋 Module Variables`);
-            lines.push(`| Variable | Data Type | Scope | Description |`);
-            lines.push(`| :--- | :--- | :--- | :--- |`);
-            for (const v of entity.variables) {
-                lines.push(`| \`${v.name}\` | \`${v.dataType}\` | ${v.scope} | ${v.description} |`);
-            }
-            lines.push(``);
-        }
-
-        // Physical I/O Table
-        if (entity.io && entity.io.length > 0) {
-            lines.push(`#### 🔌 Physical I/O Signals`);
-            lines.push(`| Signal ID | Type | Address | Associated Variable | Description |`);
-            lines.push(`| :--- | :--- | :--- | :--- | :--- |`);
-            for (const io of entity.io) {
-                lines.push(`| \`${io.signalId}\` | **${io.signalType}** | \`${io.address}\` | \`${io.variable}\` | ${io.description} |`);
-            }
-            lines.push(``);
-        }
-
-        // Alarms Specification
-        if (entity.alarms && entity.alarms.length > 0) {
-            lines.push(`#### ⚠️ Alarms and Diagnostics`);
-            lines.push(`| Alarm ID | Level | Message | Corrective Action | Causes / Solutions |`);
-            lines.push(`| :--- | :--- | :--- | :--- | :--- |`);
-            for (const a of entity.alarms) {
-                const causeSol = [];
-                if (a.possibleCauses) causeSol.push(`*Cause:* ${a.possibleCauses}`);
-                if (a.possibleSolutions) causeSol.push(`*Solutions:* ${a.possibleSolutions}`);
-                lines.push(`| \`${a.alarmId}\` | **${a.level}** | ${a.message} | ${a.action} | ${causeSol.join('<br>') || '—'} |`);
-            }
-            lines.push(``);
-        }
-
-        // DFMEA Matrix
-        if (entity.dfmea && entity.dfmea.length > 0) {
-            lines.push(`#### 🛡️ DFMEA Analysis`);
-            lines.push(`| Failure Mode | Failure Effect | S | O | D | RPN | Status |`);
-            lines.push(`| :--- | :--- | :---: | :---: | :---: | :---: | :--- |`);
-            for (const d of entity.dfmea) {
-                lines.push(`| ${d.failureMode} | ${d.effect} | ${d.severity} | ${d.occurrence} | ${d.detection} | **${d.rpn}** | *${d.status}* |`);
-            }
-            lines.push(``);
-        }
-
-        for (const child of node.children) {
-            writeNode(child, depth + 1);
-        }
-
-        lines.push(``);
-        lines.push(`</details>`);
-        lines.push(``);
-    }
-
-    for (const rootNode of assembly.tree) {
-        writeNode(rootNode, 0);
-    }
-
-    // SECTION 4: NETWORK TOPOLOGY & CYBERSECURITY (IEC 62443)
-    lines.push(`---`);
-    lines.push(``);
-    lines.push(`<a id="sec-4"></a>`);
-    lines.push(``);
-    lines.push(`## 4. 🌐 Industrial Network and Cybersecurity (IEC 62443)`);
-    lines.push(`The machine network integrates the **IEC 62443** security requirements, segmenting the devices into isolated zones and defining secure communication conduits.`);
-    lines.push(``);
-
-    const sbom = assembly.sbom || [];
-    const networkNodes = assembly.networkNodes || [];
-    const networkEdges = assembly.networkEdges || [];
-
-    // ASCII network diagram: controller/bus with devices hanging below
-    if (networkNodes.length > 0) {
-        lines.push(`### 🗺️ Network Diagram`);
-        lines.push(``);
-        lines.push('```');
-        const devs = networkNodes.map((n: any) => {
-            const it = sbom.find((s: any) => s.id === n.sbomId);
-            return { title: (it?.hardware || n.label || 'Device').slice(0, 20), sub: (n.ip || it?.ipAddress || '') };
-        });
-        lines.push('╔' + rep('═', 46) + '╗');
-        lines.push('║' + center('INDUSTRIAL NETWORK  (EtherNet/IP bus)', 46) + '║');
-        lines.push('╚' + rep('═', 46) + '╝');
-        lines.push(rep(' ', 23) + '│');
-        lines.push(rep('─', 47));
-        lines.push(...boxGrid(devs, 3, 20));
-        lines.push('```');
-        lines.push(``);
-    }
-
-    lines.push(`### 🖥️ 4.1 Device Inventory (SBOM & Zone Mapping)`);
-    lines.push(`Below are the hardware, software and security devices registered in the SBOM and placed on the topology map with their zones and VLANs:`);
-    lines.push(``);
-
-    if (sbom.length === 0) {
-        lines.push(`*No device configured in the SBOM.*`);
-        lines.push(``);
-    } else {
-        lines.push(`| Type | Name / Model | IP Address | Version / FW | Qty | Security Zone | VLAN ID | Notes |`);
-        lines.push(`| :--- | :--- | :--- | :--- | :---: | :--- | :---: | :--- |`);
-        for (const item of sbom) {
-            const isPlaced = networkNodes.some(n => n.sbomId === item.id);
-            const placementIndicator = isPlaced ? '📍 Map' : '📦 SBOM';
-            lines.push(`| ${item.type || 'Hardware'} | **${item.hardware || 'Unknown'}** | \`${item.ipAddress || '—'}\` | ${item.firmware || '—'} | ${item.quantity} | **${item.securityZone || 'Not defined'}** | \`${item.vlanId || '—'}\` | ${item.notes || '—'} [${placementIndicator}] |`);
-        }
-        lines.push(``);
-    }
-
-    lines.push(`### 🔌 4.2 Communication Conduit Specifications (Network Links)`);
-    lines.push(`The communication channels between the different modules of the machine are structured in compliance with the IEC 62443 requirements (SL-T, encryption and firewalling):`);
-    lines.push(``);
-
-    if (networkEdges.length === 0) {
-        lines.push(`*No network link conduit configured.*`);
-        lines.push(``);
-    } else {
-        lines.push(`| Device A (Source) | Device B (Destination) | Industrial Protocol | Ports (A → B) | Subnet Mask | Gateway | Channel Encryption | Firewall | Target Security Level |`);
-        lines.push(`| :--- | :--- | :--- | :--- | :--- | :--- | :---: | :---: | :--- |`);
-
-        const getNodeLabel = (nodeId: string) => {
-            const node = networkNodes.find(n => n.id === nodeId);
-            if (!node) return nodeId;
-            const sbomItem = sbom.find(item => item.id === node.sbomId);
-            const label = sbomItem?.hardware || node.label || 'Sconosciuto';
-            const ip = sbomItem?.ipAddress || node.ip || '';
-            return ip ? `**${label}** (\`${ip}\`)` : `**${label}**`;
-        };
-
-        for (const edge of networkEdges) {
-            const srcLabel = getNodeLabel(edge.source);
-            const dstLabel = getNodeLabel(edge.target);
-            const protocol = edge.protocol === 'Other' ? (edge.customProtocol || 'Custom') : (edge.protocol || 'Not configured');
-            const sPort = edge.sourcePort || '';
-            const tPort = edge.targetPort || '';
-            const ports = sPort || tPort ? `\`${sPort} → ${tPort}\`` : 'N/D (Layer 2)';
-            const subnet = edge.subnetMask ? `\`${edge.subnetMask}\`` : 'N/D';
-            const gw = edge.gateway ? `\`${edge.gateway}\`` : 'N/D';
-            const cipher = edge.isEncrypted ? '🔐 Encrypted' : '❌ Not encrypted';
-            const fw = edge.isFirewalled ? '🛡️ Active' : '❌ Disabilitato';
-            const sl = edge.iecSecurityLevel || 'None';
-
-            lines.push(`| ${srcLabel} | ${dstLabel} | **${protocol}** | ${ports} | ${subnet} | ${gw} | ${cipher} | ${fw} | \`${sl}\` |`);
-        }
-        lines.push(``);
-    }
-
-    return lines.join('\n');
+export function generateFDS(assembly: AssemblyProject, db: EntityDB, opt: FdsOptions = {}): string {
+    // Markdown rendering of the FDS (see lib/fds.ts); kept with the project in Git
+    return fdsToMarkdown(buildFds(assembly, db, opt));
 }
 
 // ─── Recent Activity Helper ─────────────────────────────
@@ -715,28 +340,34 @@ export interface AssemblyDFMEAEntry extends DFMEAEntry {
 }
 
 export function getAssemblyDFMEA(store: any): AssemblyDFMEAEntry[] {
+    // Every failure of every block used on the machine: the blocks of the tree at
+    // any level (UN, EM, CM and FB nodes) and the function blocks they are assigned.
+    // A node whose block is missing does not hide the blocks under it.
     const entries: AssemblyDFMEAEntry[] = [];
-    const traverse = (nodes: AssemblyNode[], path: string[]) => {
-        for (const node of nodes) {
-            let entity: BlockBase | undefined;
-            if (node.level === 'UN') entity = store.units.find((u: any) => u.id === node.refId);
-            else if (node.level === 'EM') entity = store.equipmentModules.find((e: any) => e.id === node.refId);
-            else if (node.level === 'CM') entity = store.controlModules.find((c: any) => c.id === node.refId);
-
-            if (entity) {
-                const currentPath = [...path, entity.name];
-                const context = currentPath.join(' > ');
-                if (entity.dfmea) {
-                    entity.dfmea.forEach((d: DFMEAEntry) => {
-                        entries.push({ ...d, context, entityId: entity.id });
-                    });
-                }
-                traverse(node.children, currentPath);
-            }
+    const lists: BlockBase[] = [...(store.units || []), ...(store.equipmentModules || []), ...(store.controlModules || []), ...(store.library || [])];
+    const byId = new Map<string, BlockBase>(lists.map(e => [e.id, e]));
+    const push = (e: BlockBase, context: string) => {
+        for (const d of e.dfmea || []) {
+            const s = Number(d.severity) || 0, o = Number(d.occurrence) || 0, det = Number(d.detection) || 0;
+            const rpn = Number.isFinite(d.rpn) && d.rpn > 0 ? d.rpn : s * o * det;
+            entries.push({ ...d, rpn, context, entityId: e.id });
         }
     };
-    traverse(store.assembly.tree, []);
-    // Sort by RPN desc
+    const traverse = (nodes: AssemblyNode[], path: string[]) => {
+        for (const node of nodes || []) {
+            const entity = byId.get(node.refId);
+            const here = entity ? [...path, node.label || entity.name] : path;
+            if (entity) {
+                push(entity, here.join(' > '));
+                for (const fbId of (entity as any).assignedFBs || []) {
+                    const fb = byId.get(fbId);
+                    if (fb && !(node.children || []).some(c => c.refId === fbId)) push(fb, [...here, fb.name].join(' > '));
+                }
+            }
+            traverse(node.children || [], here);
+        }
+    };
+    traverse(store.assembly?.tree || [], []);
     return entries.sort((a, b) => b.rpn - a.rpn);
 }
 

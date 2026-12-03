@@ -4,10 +4,12 @@
 // Rows derived from the code base can be changed per machine (overrides);
 // rows added by hand are fully editable.
 // ============================================================
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { HardDrive, Plus, Trash2, Pencil, Check, Link2, RotateCcw, Download } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { newSbomItem } from '../lib/hardware';
+import { CommitInput } from './CommitInput';
+import { effectiveZones } from '../lib/security';
 import { hardwareFromCodebase } from '../lib/codebaseActions';
 import type { BomItemType, HardwareItem } from '../types/machine';
 
@@ -15,11 +17,21 @@ export const SbomEditor: React.FC<{ machine: boolean }> = ({ machine }) => {
     const assembly = useStore(s => s.assembly);
     const codebase = useStore(s => s.codebase);
     const [editingSbomId, setEditingSbomId] = useState<string | null>(null);
+    const [justAdded, setJustAdded] = useState<string | null>(null);
     const addRow = (type: BomItemType) => {
         const item = newSbomItem(type);
         useStore.getState().updateAssemblySBOM([...(assembly.sbom || []), item]);
         setEditingSbomId(item.id);
+        setJustAdded(item.id);
     };
+    // a new row goes to the end of a long list: bring it into view, ready to type
+    useEffect(() => {
+        if (!justAdded) return;
+        const row = document.querySelector(`[data-sbom-row="${justAdded}"]`);
+        row?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        (row?.querySelector('input[data-first]') as HTMLInputElement | null)?.focus();
+        setJustAdded(null);
+    }, [justAdded]);
     return (
                 <div style={{ padding: '16px 24px', background: 'var(--white)', flex: 1, overflowY: 'auto' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
@@ -46,17 +58,18 @@ export const SbomEditor: React.FC<{ machine: boolean }> = ({ machine }) => {
                     </p>
                     {(!assembly.sbom || assembly.sbom.length === 0) ? (
                         <div className="empty-state-sm">{machine ? 'No components. Fill in the entity bills of materials in Architecture and assemble the machine, or add items manually.' : 'No hardware yet. Import a TIA Portal or Studio 5000 project (ribbon) or add items here.'}</div>
-                    ) : (
-                        <table className="data-table" style={{ marginTop: 8 }}>
+                    ) : (<>
+                        <datalist id="ama-zone-names">{effectiveZones(assembly).map(z => <option key={z.id} value={z.name} />)}</datalist>
+                        <table className="data-table sbom-table" style={{ marginTop: 8 }}>
                             <thead>
                                 <tr>
-                                    <th style={{ width: 96 }}>Type</th>
-                                    <th style={{ width: 130 }}>Code</th>
+                                    <th style={{ width: 130 }}>Type</th>
+                                    <th style={{ width: 140 }}>Code</th>
                                     <th>Component</th>
-                                    <th style={{ width: 120 }}>IP / Config</th>
-                                    <th style={{ width: 110 }}>Version / FW</th>
-                                    <th style={{ width: 56 }}>Qty</th>
-                                    <th style={{ width: 150 }}>Zone / VLAN</th>
+                                    <th style={{ width: 140 }}>IP / Config</th>
+                                    <th style={{ width: 120 }}>Version / FW</th>
+                                    <th style={{ width: 96, textAlign: 'center' }}>Quantity</th>
+                                    <th style={{ width: 190 }}>Zone / VLAN</th>
                                     <th>Notes</th>
                                     <th style={{ width: 70 }}></th>
                                 </tr>
@@ -64,23 +77,26 @@ export const SbomEditor: React.FC<{ machine: boolean }> = ({ machine }) => {
                             <tbody>
                                 {assembly.sbom.map((item) => {
                                     const derived = !!item.sourcePartId;
+                                    // fresh from the store: a field can save while the row is closing
                                     const patch = (updates: Partial<HardwareItem>) => {
-                                        useStore.getState().updateAssemblySBOM(
-                                            assembly.sbom.map(i => i.id === item.id ? { ...i, ...updates } : i)
-                                        );
+                                        const st = useStore.getState();
+                                        st.updateAssemblySBOM((st.assembly.sbom || []).map(i => i.id === item.id ? { ...i, ...updates } : i));
                                     };
                                     const editing = editingSbomId === item.id;
                                     // On a row derived from the code base, edits are machine-specific overrides
                                     const setField = (field: 'supplierCode' | 'hardware' | 'quantity', value: string | number) => {
-                                        if (derived) useStore.getState().overrideSbomRow(item.id, { ...(item.overrides || {}), [field]: value });
+                                        if (derived) {
+                                            const row = (useStore.getState().assembly.sbom || []).find(i => i.id === item.id);
+                                            useStore.getState().overrideSbomRow(item.id, { ...(row?.overrides || {}), [field]: value });
+                                        }
                                         else patch({ [field]: value } as Partial<HardwareItem>);
                                     };
                                     const changed = derived && !!item.overrides && Object.keys(item.overrides).length > 0;
                                     return (
-                                        <tr key={item.id}>
+                                        <tr key={item.id} data-sbom-row={item.id} className={editing ? 'sbom-editing' : undefined}>
                                             <td>
                                                 {editing && !derived ? (
-                                                    <select className="input input-sm" defaultValue={item.type || 'Hardware'} onChange={e => patch({ type: e.target.value as any })}>
+                                                    <select className="input input-sm" value={item.type || 'Hardware'} onChange={e => patch({ type: e.target.value as any })}>
                                                         {['Hardware', 'Software', 'Network', 'Service', 'Security'].map(t => <option key={t} value={t}>{t}</option>)}
                                                     </select>
                                                 ) : (
@@ -89,7 +105,7 @@ export const SbomEditor: React.FC<{ machine: boolean }> = ({ machine }) => {
                                             </td>
                                             <td>
                                                 {editing ? (
-                                                    <input className="input input-sm mono" defaultValue={item.supplierCode || ''} placeholder="Supplier code" onBlur={e => setField('supplierCode', e.target.value)} />
+                                                    <CommitInput className="input input-sm mono" value={item.supplierCode} placeholder="Supplier code" onCommit={v => setField('supplierCode', v)} />
                                                 ) : (
                                                     <div style={{ lineHeight: 1.3 }}>
                                                         {item.internalCode && <div className="mono" style={{ fontSize: '0.75rem' }}>{item.internalCode}</div>}
@@ -99,7 +115,7 @@ export const SbomEditor: React.FC<{ machine: boolean }> = ({ machine }) => {
                                             </td>
                                             <td>
                                                 {editing ? (
-                                                    <input className="input input-sm" defaultValue={item.hardware} placeholder="Name / model" onBlur={e => setField('hardware', e.target.value)} />
+                                                    <CommitInput data-first className="input input-sm" value={item.hardware} placeholder="Name / model" onCommit={v => setField('hardware', v)} />
                                                 ) : (
                                                     <div style={{ lineHeight: 1.3 }}>
                                                         <div>
@@ -115,24 +131,29 @@ export const SbomEditor: React.FC<{ machine: boolean }> = ({ machine }) => {
                                             </td>
                                             <td>
                                                 {editing ? (
-                                                    <input className="input input-sm mono" defaultValue={item.ipAddress || ''} placeholder="192.168.1.x" onBlur={e => patch({ ipAddress: e.target.value })} />
+                                                    <CommitInput className="input input-sm mono" value={item.ipAddress} placeholder="192.168.1.x" onCommit={v => patch({ ipAddress: v.trim() })} />
                                                 ) : <span className="mono" style={{ fontSize: '0.75rem' }}>{item.ipAddress || '-'}</span>}
                                             </td>
                                             <td>
                                                 {editing ? (
-                                                    <input className="input input-sm" defaultValue={item.firmware} placeholder="e.g. v7.001" onBlur={e => patch({ firmware: e.target.value })} />
+                                                    <CommitInput className="input input-sm" value={item.firmware} placeholder="e.g. v7.001" onCommit={v => patch({ firmware: v })} />
                                                 ) : (item.firmware || '-')}
                                             </td>
                                             <td style={{ textAlign: 'center' }}>
                                                 {editing ? (
-                                                    <input className="input input-sm" type="number" min={0} defaultValue={item.quantity} onBlur={e => setField('quantity', Math.max(0, parseInt(e.target.value) || 0))} />
-                                                ) : `${item.quantity}${item.unit && item.unit !== 'pz' ? ` ${item.unit}` : ''}`}
+                                                    <div className="sbom-qty" title={derived ? 'Calculated from the code base (parts × assembled instances). A different number is a machine change.' : 'How many of this item the machine needs'}>
+                                                        <button type="button" className="btn-icon" aria-label="One less" onClick={() => setField('quantity', Math.max(0, (item.quantity || 0) - 1))}>−</button>
+                                                        <CommitInput className="input input-sm mono" inputMode="numeric" value={item.quantity}
+                                                            onCommit={v => setField('quantity', Math.max(0, parseInt(v.replace(/[^0-9]/g, '')) || 0))} />
+                                                        <button type="button" className="btn-icon" aria-label="One more" onClick={() => setField('quantity', (item.quantity || 0) + 1)}>+</button>
+                                                    </div>
+                                                ) : <span className="mono">{item.quantity}{item.unit && item.unit !== 'pz' ? ` ${item.unit}` : ''}</span>}
                                             </td>
                                             <td>
                                                 {editing ? (
                                                     <div style={{ display: 'flex', gap: 4 }}>
-                                                        <input className="input input-sm" style={{ width: 78 }} placeholder="Zone" defaultValue={item.securityZone || ''} onBlur={e => patch({ securityZone: e.target.value })} />
-                                                        <input className="input input-sm" style={{ width: 52 }} placeholder="VLAN" defaultValue={item.vlanId || ''} onBlur={e => patch({ vlanId: e.target.value })} />
+                                                        <CommitInput className="input input-sm" style={{ flex: 2 }} placeholder="Zone" list="ama-zone-names" value={item.securityZone} onCommit={v => patch({ securityZone: v.trim() })} />
+                                                        <CommitInput className="input input-sm" style={{ flex: 1 }} placeholder="VLAN" value={item.vlanId} onCommit={v => patch({ vlanId: v })} />
                                                     </div>
                                                 ) : (
                                                     item.securityZone || item.vlanId ? (
@@ -145,7 +166,7 @@ export const SbomEditor: React.FC<{ machine: boolean }> = ({ machine }) => {
                                             </td>
                                             <td>
                                                 {editing ? (
-                                                    <input className="input input-sm" defaultValue={item.notes} onBlur={e => patch({ notes: e.target.value })} onKeyDown={e => { if (e.key === 'Enter') setEditingSbomId(null); }} />
+                                                    <CommitInput className="input input-sm" value={item.notes} onCommit={v => patch({ notes: v })} onKeyDown={e => { if (e.key === 'Enter') setEditingSbomId(null); }} />
                                                 ) : (item.notes || '-')}
                                             </td>
                                             <td>
@@ -161,7 +182,7 @@ export const SbomEditor: React.FC<{ machine: boolean }> = ({ machine }) => {
                                                     {!editing && (
                                                         <button className="btn-icon" title={derived ? 'Take this part off this machine' : 'Delete'} onClick={() => {
                                                             if (derived) useStore.getState().removeSbomPart(item.id);
-                                                            else useStore.getState().updateAssemblySBOM(assembly.sbom.filter(i => i.id !== item.id));
+                                                            else useStore.getState().updateAssemblySBOM((useStore.getState().assembly.sbom || []).filter(i => i.id !== item.id));
                                                         }}><Trash2 size={14} style={{ color: 'var(--red)' }} /></button>
                                                     )}
                                                 </div>
@@ -171,7 +192,7 @@ export const SbomEditor: React.FC<{ machine: boolean }> = ({ machine }) => {
                                 })}
                             </tbody>
                         </table>
-                    )}
+                    </>)}
                     {(assembly.sbomRemoved || []).length > 0 && (
                         <div style={{ marginTop: 16 }}>
                             <h4 style={{ fontSize: '0.8rem', margin: '0 0 6px' }}>Taken off this machine ({assembly.sbomRemoved!.length})</h4>

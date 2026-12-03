@@ -121,6 +121,11 @@ export function normalizeAssembly(raw: any): AssemblyProject {
         sbomRemoved: asArray(raw.sbomRemoved).filter((r: any) => r && typeof r.partId === 'string').map((r: any) => ({ partId: r.partId, label: asString(r.label, r.partId) })),
         networkNodes: asArray(raw.networkNodes).filter(n => n && typeof n === 'object'),
         networkEdges: asArray(raw.networkEdges).filter(e => e && typeof e === 'object'),
+        securityZones: asArray(raw.securityZones).filter((z: any) => z && typeof z.id === 'string' && typeof z.name === 'string'),
+        conduits: asArray(raw.conduits).filter((c: any) => c && typeof c.key === 'string'),
+        security: raw.security && typeof raw.security === 'object' ? raw.security : undefined,
+        gamp: raw.gamp && typeof raw.gamp === 'object' ? raw.gamp : undefined,
+        approvals: raw.approvals && typeof raw.approvals === 'object' ? raw.approvals : undefined,
     };
 }
 

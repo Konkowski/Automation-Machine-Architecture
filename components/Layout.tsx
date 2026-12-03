@@ -22,6 +22,7 @@ import { Ribbon, Backstage } from './ribbon/Ribbon';
 import { importL5X, type L5xImportResult } from '../lib/l5xImport';
 import { importTia, type TiaImportResult } from '../lib/tiaImport';
 import { addProjectToCodebase } from '../lib/codebaseImport';
+import { normalizeProjectData } from '../lib/normalize';
 import { ribbonTabs } from './ribbon/ribbonConfig';
 import { openCodebase, saveCodebase, linkCodebase, refreshCodebase, hardwareFromCodebase } from '../lib/codebaseActions';
 
@@ -375,6 +376,22 @@ export const Layout: React.FC = () => {
         setL5x(null);
         selectTab('project');
     };
+    // Code base: blocks and hardware from an AMA JSON (or Git ZIP) someone else made, added as Draft
+    const handleImportJsonToCodebase = () => pickFile('.json,.zip', async file => {
+        try {
+            const raw = file.name.toLowerCase().endsWith('.zip') ? await importGitZip(file) : JSON.parse(await file.text());
+            if (!raw || !(raw.library || raw.units || raw.equipmentModules || raw.controlModules || raw.assembly)) {
+                toast('This file has no AMA blocks (library, units, equipmentModules, controlModules) or assembly.');
+                return;
+            }
+            const p = normalizeProjectData(raw);
+            const r = addProjectToCodebase(p);
+            toast(`${r.added} block(s) and ${r.hardwareAdded} hardware / software row(s) from ${file.name} added to the code base as Draft${r.skipped ? `; ${r.skipped} block(s) skipped (same name already exists)` : ''}. Save the code base to keep them.`, 'success');
+            selectTab('arch');
+        } catch (err: any) {
+            toast(`Unable to read ${file.name}: ${err?.message || 'not valid JSON'}.`);
+        }
+    });
     const handleImportArchitecture = () => pickFile('.json', async file => {
         try {
             const data = JSON.parse(await file.text());
@@ -411,6 +428,7 @@ export const Layout: React.FC = () => {
         'machine:refresh-codebase': refreshCodebase,
         'machine:hardware-from-codebase': hardwareFromCodebase,
         'data:import-l5x': handleImportL5X,
+        'codebase:import-json': handleImportJsonToCodebase,
         'data:import-tia': () => setTia({ step: 'choose' }),
         'data:import-arch': handleImportArchitecture,
         'file:clear': handleClear,

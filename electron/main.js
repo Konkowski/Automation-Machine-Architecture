@@ -86,12 +86,32 @@ async function writeFileAtomic(filePath, content) {
     await fs.promises.rename(tmp, filePath);
 }
 
-// ─── Native file persistence (project save/open) ───────────
-// Saves to currentPath directly when known; otherwise prompts Save As.
+// ─── Native confirm/alert ──────────────────────────────────
+// Chromium's window.confirm()/alert() in Electron on
+// Windows leave the page without keyboard focus: afterwards no text field
+// accepts typing until the window is switched away and back. These native
+// boxes give the focus back to the page when they close.
+ipcMain.on('ama:confirm', (e, message) => {
+    const win = BrowserWindow.fromWebContents(e.sender);
+    const opts = { type: 'question', buttons: ['OK', 'Cancel'], defaultId: 0, cancelId: 1, message: String(message ?? ''), title: 'AMA' };
+    const r = win ? dialog.showMessageBoxSync(win, opts) : dialog.showMessageBoxSync(opts);
+    if (win) { win.focus(); win.webContents.focus(); }
+    e.returnValue = r === 0;
+});
+ipcMain.on('ama:alert', (e, message) => {
+    const win = BrowserWindow.fromWebContents(e.sender);
+    const opts = { type: 'info', buttons: ['OK'], message: String(message ?? ''), title: 'AMA' };
+    if (win) dialog.showMessageBoxSync(win, opts); else dialog.showMessageBoxSync(opts);
+    if (win) { win.focus(); win.webContents.focus(); }
+    e.returnValue = true;
+});
+
 ipcMain.on('ama:username', e => {
     try { e.returnValue = os.userInfo().username || ''; } catch { e.returnValue = ''; }
 });
 
+// ─── Native file persistence (project save/open) ───────────
+// Saves to currentPath directly when known; otherwise prompts Save As.
 ipcMain.handle('ama:save-file', async (event, { content, defaultName, currentPath }) => {
     let filePath = currentPath;
     if (!filePath) {

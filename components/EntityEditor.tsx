@@ -2,12 +2,16 @@
 // AMA — EntityEditor (7-tab editor for Architecture entities)
 // ============================================================
 import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import { CommitInput } from './CommitInput';
 import { useStore } from '../lib/store';
 import { Modal } from './Modal';
 import { toast } from './Toaster';
 import { generateId, calculateRPN, generateFBCallingCode, findEntityUsages } from '../lib/helpers';
 import { releaseBlock } from '../lib/releaseActions';
 import { ReleaseIssues } from './ReleaseIssues';
+import { blockDeviations, blockApproval, blockKey, blockHash } from '../lib/deviation';
+import { approveDeviation, withdrawApproval } from '../lib/approvalActions';
+import { suggestGampCategory } from '../lib/fds';
 import { suggestFor, rpnBand, needsAttention } from '../lib/dfmeaGuide';
 import Editor from '@monaco-editor/react';
 import { ST_LANGUAGE_ID, stLanguageConfig, stTokensProvider, stTheme } from '../lib/stLanguage';
@@ -31,7 +35,7 @@ import editorWorker from 'monaco-editor/esm/vs/editor/editor.worker?worker';
 loader.config({ monaco });
 import {
     FileText, Code, AlertTriangle, Radio, Shield, Clock, Plus, Trash2, Wand2, Link, GitCommit,
-    CheckSquare, Timer, Pencil, Package, Lock, Unlock, ShieldCheck, ArrowUpRight, GitBranch
+    CheckSquare, Timer, Pencil, Package, Lock, Unlock, ShieldCheck, ArrowUpRight, GitBranch, CheckCircle2, RotateCcw
 } from 'lucide-react';
 
 // ─── Library lifecycle ──────────────────────────────────────
@@ -95,6 +99,9 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({ block, isLibrary = f
     const controlModules = useStore(s => s.controlModules);
     const assembly = useStore(s => s.assembly);
     const activeUser = useStore(s => s.activeUser);
+    const workspaceKind = useStore(s => s.workspaceKind);
+    const linkedCodebase = useStore(s => s.codebase);
+    const onMachine = workspaceKind === 'machine';
     const selectNode = useStore(s => s.selectNode);
     const setArchTab = useStore(s => s.setArchTab);
 
@@ -141,7 +148,22 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({ block, isLibrary = f
     const status: EntityStatus = (block.status as EntityStatus) || 'Draft';
     const [unlocked, setUnlocked] = useState(false);
     useEffect(() => { setUnlocked(false); }, [block.id]);
-    const locked = status === 'Released' && !unlocked;
+    // On a machine every block is editable: what is changed is shown as a deviation
+    // from the code base (not approved); the code base itself is never touched.
+    const locked = !onMachine && status === 'Released' && !unlocked;
+    const deviations = useMemo(() => (onMachine ? blockDeviations(block) : []), [onMachine, block]);
+    const approvalsMap = useStore(s => s.assembly.approvals);
+    const approval = onMachine ? blockApproval({ approvals: approvalsMap }, block) : undefined;
+    const ApprovalLine = () => approval ? (
+        <div className="deviation-approved">
+            <CheckCircle2 size={14} /> Approved by <strong>{approval.by}</strong> on {approval.date}: {approval.reason}
+            <button className="btn btn-ghost btn-sm" onClick={() => withdrawApproval(blockKey(block))}>Withdraw approval</button>
+        </div>
+    ) : (
+        <button className="btn btn-primary btn-sm" onClick={() => approveDeviation(blockKey(block), blockHash(block), block.name)} title="Record who approves this machine-specific change and why. If the block changes again, it needs a new approval.">
+            <CheckCircle2 size={13} /> Approve this change
+        </button>
+    );
 
     const rawUpdate = useCallback((updates: EntityPatch) => {
         if (isLibrary) updateFB(block.id, updates as any);
@@ -271,8 +293,47 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({ block, isLibrary = f
                 })}
             </div>
 
+            {/* Machine: how this block stands against the code base */}
+            {onMachine && block.origin === 'codebase' && deviations.length === 0 && (
+                <div className="deviation-banner same">
+                    <CheckCircle2 size={15} />
+                    <span>Same as the code base{linkedCodebase ? ` "${linkedCodebase.name}"` : ''} (v{block.currentVersion}). Any change you make here stays on this machine and is marked as a deviation.</span>
+                </div>
+            )}
+            {onMachine && deviations.length > 0 && (
+                <div className={`deviation-banner ${approval ? 'approved' : ''}`}>
+                    <div className="deviation-head">
+                        <AlertTriangle size={15} />
+                        <strong>{approval ? 'Differs from the code base — approved' : 'Differs from the code base — not approved'}</strong>
+                        <span className="deviation-sub">{deviations.length} change{deviations.length > 1 ? 's' : ''} on this machine only. It is listed in Analysis and in the FDS. The code base is not touched.</span>
+                        {!approval && <ApprovalLine />}
+                        {(block as any).baseSnapshot && (
+                            <button className="btn btn-secondary btn-sm" onClick={() => {
+                                if (confirm(`Put "${block.name}" back to the code base version? The ${deviations.length} change(s) made on this machine are lost.`)) useStore.getState().revertToCodebase(block.id);
+                            }}><RotateCcw size={13} /> Back to code base</button>
+                        )}
+                    </div>
+                    <ul className="deviation-list">
+                        {deviations.slice(0, 12).map((d, i) => <li key={i} className={`dev-${d.kind}`}>{d.text}</li>)}
+                        {deviations.length > 12 && <li>… and {deviations.length - 12} more</li>}
+                    </ul>
+                    {approval && <ApprovalLine />}
+                </div>
+            )}
+            {onMachine && block.origin === 'machine' && (
+                <div className={`deviation-banner ${approval ? 'approved' : ''}`}>
+                    <div className="deviation-head">
+                        <AlertTriangle size={15} />
+                        <strong>{approval ? 'Only on this machine — approved' : 'Only on this machine — not in the code base, not approved'}</strong>
+                        <span className="deviation-sub">Listed in Analysis and in the FDS.</span>
+                        {!approval && <ApprovalLine />}
+                    </div>
+                    {approval && <ApprovalLine />}
+                </div>
+            )}
+
             {/* Lock banner for Released (governed) blocks */}
-            {status === 'Released' && (
+            {!onMachine && status === 'Released' && (
                 <div className={`entity-lock-banner ${unlocked ? 'unlocked' : ''}`}>
                     {unlocked ? <Unlock size={15} /> : <Lock size={15} />}
                     <span>
@@ -286,8 +347,8 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({ block, isLibrary = f
                 </div>
             )}
 
-            {/* Lifecycle / governance bar — always editable (status is governance) */}
-            <div className="lifecycle-bar">
+            {/* Lifecycle / governance bar — always editable (status is governance); a code base matter */}
+            {!onMachine && <div className="lifecycle-bar">
                 <span className="lifecycle-label"><ShieldCheck size={14} /> Library status</span>
                 <div className="lifecycle-segments">
                     {STATUS_FLOW.map(s => (
@@ -301,9 +362,9 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({ block, isLibrary = f
                         </button>
                     ))}
                 </div>
-            </div>
+            </div>}
 
-            <ReleaseIssues block={block} />
+            {!onMachine && <ReleaseIssues block={block} />}
 
             <div className={locked ? 'entity-locked-content' : ''}>
 
@@ -346,6 +407,42 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({ block, isLibrary = f
                             </div>
                         )}
                     </div>
+                    {/* GAMP 5 classification (FDS) */}
+                    <div className="gamp-box">
+                        <div className="gamp-head">GAMP 5 <span>used by the FDS · does not count as a change against the code base</span></div>
+                        <div className="form-row">
+                            <div className="form-group">
+                                <label className="form-label">Software category</label>
+                                <select className="form-select" value={block.gamp?.category || ''} onChange={e => update({ gamp: { ...(block.gamp || {}), category: (Number(e.target.value) || undefined) as any } })}>
+                                    <option value="">Not set (suggested: {suggestGampCategory(block)})</option>
+                                    <option value="1">1 – Infrastructure software</option>
+                                    <option value="3">3 – Non-configured product</option>
+                                    <option value="4">4 – Configured product</option>
+                                    <option value="5">5 – Custom application</option>
+                                </select>
+                            </div>
+                            <div className="form-group">
+                                <label className="form-label">GxP impact</label>
+                                <select className="form-select" value={block.gamp?.gxp || ''} onChange={e => update({ gamp: { ...(block.gamp || {}), gxp: (e.target.value || undefined) as any } })}>
+                                    <option value="">Not assessed</option>
+                                    <option value="Direct">Direct (affects product quality, patient safety or GxP data)</option>
+                                    <option value="Indirect">Indirect (supports a direct-impact function)</option>
+                                    <option value="None">None</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div className="form-row">
+                            <div className="form-group">
+                                <label className="form-label">URS requirements fulfilled</label>
+                                <CommitInput className="form-input" value={block.gamp?.urs} placeholder="e.g. URS-4.2, URS-4.3" onCommit={v => update({ gamp: { ...(block.gamp || {}), urs: v } })} />
+                            </div>
+                            <div className="form-group">
+                                <label className="form-label">GxP data (ALCOA+ / 21 CFR Part 11)</label>
+                                <CommitInput className="form-input" value={block.gamp?.dataIntegrity} placeholder="Records it creates or changes, audit trail, e-signature" onCommit={v => update({ gamp: { ...(block.gamp || {}), dataIntegrity: v } })} />
+                            </div>
+                        </div>
+                    </div>
+
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8 }}>
                         <div className="stat-card">
                             <div><div className="stat-value">{totalVars}</div><div className="stat-label">Variables {inheritedData.vars.length > 0 && `(${block.variables.length} proprie)`}</div></div>
@@ -1015,18 +1112,18 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({ block, isLibrary = f
                                             return (
                                                 <React.Fragment key={part.id}>
                                                 <tr>
-                                                    <td><input className="input input-sm mono" defaultValue={part.internalCode || ''} placeholder="e.g. TIR-00123" onBlur={e => patch({ internalCode: e.target.value })} /></td>
-                                                    <td><input className="input input-sm mono" defaultValue={part.code} placeholder="e.g. 1734-IB8" onBlur={e => patch({ code: e.target.value })} /></td>
-                                                    <td><input className="input input-sm" defaultValue={part.description} placeholder="Component description" onBlur={e => patch({ description: e.target.value })} /></td>
-                                                    <td><input className="input input-sm" defaultValue={part.manufacturer} placeholder="e.g. Allen-Bradley" onBlur={e => patch({ manufacturer: e.target.value })} /></td>
+                                                    <td><CommitInput className="input input-sm mono" value={part.internalCode} placeholder="e.g. TIR-00123" onCommit={v => patch({ internalCode: v })} /></td>
+                                                    <td><CommitInput className="input input-sm mono" value={part.code} placeholder="e.g. 1734-IB8" onCommit={v => patch({ code: v })} /></td>
+                                                    <td><CommitInput className="input input-sm" value={part.description} placeholder="Component description" onCommit={v => patch({ description: v })} /></td>
+                                                    <td><CommitInput className="input input-sm" value={part.manufacturer} placeholder="e.g. Allen-Bradley" onCommit={v => patch({ manufacturer: v })} /></td>
                                                     <td>
-                                                        <select className="input input-sm" defaultValue={part.type || 'Hardware'} onChange={e => patch({ type: e.target.value as BomItemType })}>
+                                                        <select className="input input-sm" value={part.type || 'Hardware'} onChange={e => patch({ type: e.target.value as BomItemType })}>
                                                             {BOM_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
                                                         </select>
                                                     </td>
-                                                    <td><input className="input input-sm" type="number" min={0} defaultValue={part.quantity} onBlur={e => patch({ quantity: Math.max(0, Number(e.target.value) || 0) })} /></td>
-                                                    <td><input className="input input-sm" defaultValue={part.unit || 'pz'} onBlur={e => patch({ unit: e.target.value })} /></td>
-                                                    <td><input className="input input-sm" defaultValue={part.notes || ''} onBlur={e => patch({ notes: e.target.value })} /></td>
+                                                    <td><CommitInput className="input input-sm" type="number" min={0} value={part.quantity} onCommit={v => patch({ quantity: Math.max(0, Number(v) || 0) })} /></td>
+                                                    <td><CommitInput className="input input-sm" value={part.unit || 'pz'} onCommit={v => patch({ unit: v })} /></td>
+                                                    <td><CommitInput className="input input-sm" value={part.notes} onCommit={v => patch({ notes: v })} /></td>
                                                     <td>
                                                         <button className="btn btn-ghost btn-sm" title="Delete" onClick={() => update({ bom: (block.bom || []).filter(p => p.id !== part.id) })}>
                                                             <Trash2 size={13} />
@@ -1040,10 +1137,10 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({ block, isLibrary = f
                                                             {alts.map((a, i) => (
                                                                 <div key={a.id} className="bom-alt">
                                                                     <span className="bom-alt-rank">{i + 1}</span>
-                                                                    <input className="input input-sm mono" style={{ width: 130 }} defaultValue={a.code} placeholder="Part number" onBlur={e => setAlts(alts.map(x => x.id === a.id ? { ...x, code: e.target.value } : x))} />
-                                                                    <input className="input input-sm" style={{ width: 120 }} defaultValue={a.manufacturer} placeholder="Manufacturer" onBlur={e => setAlts(alts.map(x => x.id === a.id ? { ...x, manufacturer: e.target.value } : x))} />
-                                                                    <input className="input input-sm" style={{ flex: 1, minWidth: 140 }} defaultValue={a.description} placeholder="Description" onBlur={e => setAlts(alts.map(x => x.id === a.id ? { ...x, description: e.target.value } : x))} />
-                                                                    <input className="input input-sm" style={{ flex: 1, minWidth: 140 }} defaultValue={a.notes || ''} placeholder="When to prefer it" onBlur={e => setAlts(alts.map(x => x.id === a.id ? { ...x, notes: e.target.value } : x))} />
+                                                                    <CommitInput className="input input-sm mono" style={{ width: 130 }} value={a.code} placeholder="Part number" onCommit={v => setAlts(alts.map(x => x.id === a.id ? { ...x, code: v } : x))} />
+                                                                    <CommitInput className="input input-sm" style={{ width: 120 }} value={a.manufacturer} placeholder="Manufacturer" onCommit={v => setAlts(alts.map(x => x.id === a.id ? { ...x, manufacturer: v } : x))} />
+                                                                    <CommitInput className="input input-sm" style={{ flex: 1, minWidth: 140 }} value={a.description} placeholder="Description" onCommit={v => setAlts(alts.map(x => x.id === a.id ? { ...x, description: v } : x))} />
+                                                                    <CommitInput className="input input-sm" style={{ flex: 1, minWidth: 140 }} value={a.notes} placeholder="When to prefer it" onCommit={v => setAlts(alts.map(x => x.id === a.id ? { ...x, notes: v } : x))} />
                                                                     <button className="btn btn-ghost btn-sm" title="Remove alternative" onClick={() => setAlts(alts.filter(x => x.id !== a.id))}><Trash2 size={12} /></button>
                                                                 </div>
                                                             ))}

@@ -11,7 +11,7 @@ import {
 } from './codebase';
 import { setGitDir, gitStateOf } from './gitOps';
 import { mergeFromCodebase } from './deviation';
-import { mergeHardware } from './hardware';
+import { mergeHardware, markFromCodebase } from './hardware';
 import { toast } from '../components/Toaster';
 
 const listsOfState = (): EntityLists => {
@@ -32,7 +32,7 @@ export async function openCodebase(): Promise<void> {
         useStore.setState({
             ...parsed.lists,
             // in the Code base workspace the assembly object only carries the reference hardware (SBOM + topology)
-            assembly: { ...emptyAssembly(parsed.info.name, parsed.info.description), sbom: parsed.hardware.sbom, networkNodes: parsed.hardware.nodes, networkEdges: parsed.hardware.edges },
+            assembly: { ...emptyAssembly(parsed.info.name, parsed.info.description), sbom: parsed.hardware.sbom, networkNodes: parsed.hardware.nodes, networkEdges: parsed.hardware.edges, securityZones: parsed.hardware.zones || [] },
             codebase: { ...parsed.info, path },
             projectFilePath: null,
             workspaceLoaded: true,
@@ -59,7 +59,7 @@ export async function saveCodebase(asNew = false): Promise<void> {
         if (!dir) return;
         info = { ...info, path: dir };
         const a = st.assembly;
-        const n = await writeCodebaseFolder(dir, info, listsOfState(), { sbom: a.sbom || [], nodes: a.networkNodes || [], edges: a.networkEdges || [] });
+        const n = await writeCodebaseFolder(dir, info, listsOfState(), { sbom: a.sbom || [], nodes: a.networkNodes || [], edges: a.networkEdges || [], zones: a.securityZones || [] });
         useStore.setState({ codebase: info });
         setGitDir(dir);
         toast(`Code base saved: ${n} files in ${dir}`, 'success');
@@ -75,7 +75,7 @@ async function applyCodebaseToMachine(path: string, parsed: ParsedCodebase, verb
     const { lists, summary } = mergeFromCodebase(listsOfState(), parsed.lists);
     // hardware: only what the machine does not have yet is added (customer changes are never overwritten)
     const a0 = useStore.getState().assembly;
-    const hw = mergeHardware({ sbom: a0.sbom || [], nodes: a0.networkNodes || [], edges: a0.networkEdges || [] }, parsed.hardware);
+    const hw = mergeHardware({ sbom: a0.sbom || [], nodes: a0.networkNodes || [], edges: a0.networkEdges || [], zones: a0.securityZones || [] }, markFromCodebase(parsed.hardware));
     const msg = [
         `${verb} code base "${parsed.info.name}" v${parsed.info.version}?`,
         '',
@@ -92,7 +92,7 @@ async function applyCodebaseToMachine(path: string, parsed: ParsedCodebase, verb
     const a1 = useStore.getState().assembly;
     useStore.setState({
         ...lists,
-        assembly: { ...a1, sbom: hw.set.sbom, networkNodes: hw.set.nodes, networkEdges: hw.set.edges },
+        assembly: { ...a1, sbom: hw.set.sbom, networkNodes: hw.set.nodes, networkEdges: hw.set.edges, securityZones: hw.set.zones },
         codebase: { ...parsed.info, path, syncedAt: new Date().toISOString(), commit: git.commit, dirty: git.dirty },
         selectedNodeId: null,
     });
@@ -116,9 +116,9 @@ export async function hardwareFromCodebase(): Promise<void> {
     try {
         const parsed = await readCodebaseFolder(cb.path);
         const a = useStore.getState().assembly;
-        const hw = mergeHardware({ sbom: a.sbom || [], nodes: a.networkNodes || [], edges: a.networkEdges || [] }, parsed.hardware);
+        const hw = mergeHardware({ sbom: a.sbom || [], nodes: a.networkNodes || [], edges: a.networkEdges || [], zones: a.securityZones || [] }, markFromCodebase(parsed.hardware));
         if (parsed.hardware.sbom.length === 0) { toast('The code base has no hardware yet (Code base → Hardware).', 'info'); return; }
-        useStore.setState({ assembly: { ...a, sbom: hw.set.sbom, networkNodes: hw.set.nodes, networkEdges: hw.set.edges } });
+        useStore.setState({ assembly: { ...a, sbom: hw.set.sbom, networkNodes: hw.set.nodes, networkEdges: hw.set.edges, securityZones: hw.set.zones } });
         toast(hw.added ? `${hw.added} hardware / software row(s) added from the code base. Yours were kept.` : 'This machine already has everything the code base lists.', 'success');
     } catch (e) { fail(e); }
 }

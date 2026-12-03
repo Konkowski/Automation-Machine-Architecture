@@ -17,6 +17,7 @@ import { CodebasePage } from './pages/CodebasePage';
 import { ReleasePage } from './pages/ReleasePage';
 import { RiskPage } from './pages/RiskPage';
 import { HardwarePage } from './pages/HardwarePage';
+import { SecurityPage } from './pages/SecurityPage';
 import { useStore } from './lib/store';
 
 // Step 1 is a different page in each workspace
@@ -44,6 +45,7 @@ const App: React.FC = () => {
             <Route path="/release" element={<ReleasePage />} />
             <Route path="/assembly" element={<AssemblyPage />} />
             <Route path="/dashboard" element={<DashboardPage />} />
+            <Route path="/security" element={<SecurityPage />} />
             <Route path="/export" element={<ExportPage />} />
             <Route path="/git" element={<GitPage />} />
           </Route>

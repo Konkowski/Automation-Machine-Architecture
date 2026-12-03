@@ -4,15 +4,15 @@
 import React, { useMemo, useState, useEffect } from 'react';
 import { useStore } from '../lib/store';
 import {
-    generateFDS, flattenAlarms, flattenIO, flattenVariables, flattenDFMEA, safeFileName,
+    flattenAlarms, flattenIO, flattenVariables, flattenDFMEA, safeFileName,
     type EntityDB,
 } from '../lib/helpers';
-import { downloadAsZip, importGitZip } from '../lib/gitExport';
+import { importGitZip } from '../lib/gitExport';
 import { PROJECT_SCHEMA_VERSION } from '../lib/normalize';
 import { downloadL5X } from '../lib/l5xExport';
 import { exportTiaPackage } from '../lib/tiaExport';
 import { compareArchitectures, type CompareReport } from '../lib/compare';
-import { isElectron, openProjectFromFile, getOsUsername } from '../lib/persistence';
+import { isElectron, openProjectFromFile, getOsUsername, saveProjectToFile } from '../lib/persistence';
 import { validateProject, type ValidationReport, type ValidationIssue } from '../lib/validation';
 import { importL5X, type L5xImportResult } from '../lib/l5xImport';
 import { useCommands } from '../lib/commands';
@@ -25,6 +25,7 @@ import {
     AlertCircle, AlertTriangle, Info, CheckCircle, GitCommit, FolderOpen, History,
 } from 'lucide-react';
 import { saveAs } from 'file-saver';
+import { buildFds, fdsToHtml } from '../lib/fds';
 
 export const ExportPage: React.FC = () => {
     const library = useStore(s => s.library);
@@ -89,21 +90,6 @@ export const ExportPage: React.FC = () => {
         setReportOpen(true);
     };
 
-    // Run validation before the Git ZIP export; block on errors unless confirmed
-    const handleGitZip = async () => {
-        const r = validateProject(assembly, db, { requireReleased: !!codebase, codebase: codebase ?? null });
-        if (r.errors > 0) {
-            setReport(r);
-            setReportOpen(true);
-            if (!confirm(`The project contains ${r.errors} ${r.errors === 1 ? 'error' : 'errors'} (see the report). The generated files may produce incorrect PLC code.
-
-Export anyway?`)) {
-                return;
-            }
-        }
-        await downloadAsZip(assembly, db);
-    };
-
     // ─── Native menu actions (File→Esporta…, Strumenti) land here ──
     const menuActionsRef = React.useRef<Record<string, () => void>>({});
     useEffect(() => {
@@ -129,11 +115,9 @@ Export anyway?`)) {
     }, [assembly.tree]);
 
     // ─── Export Handlers ──────────────────────────────────────
-    const exportJSON = () => {
-        const data = JSON.stringify({ schemaVersion: PROJECT_SCHEMA_VERSION, library, units, equipmentModules: ems, controlModules: cms, assembly }, null, 2);
-        const blob = new Blob([data], { type: 'application/json' });
-        saveAs(blob, `${fileBase}_project.json`);
-    };
+    // The project file: exactly what File → Save writes (blocks, assembly, SBOM, topology,
+    // code base link). It opens again with File → Open and is the file to keep in Git.
+    const exportJSON = () => { saveProjectToFile(true).catch(() => toast('Unable to save the project file.')); };
 
     // ─── TIA Portal (Openness): sources + hardware.json + C# builder ──
     const handleTia = async () => {
@@ -187,25 +171,11 @@ Export anyway?`)) {
         saveAs(new Blob([out], { type: 'text/csv' }), `${fileBase}_dfmea.csv`);
     };
 
+    // FDS for the manual writers: an HTML document that opens in any browser, prints
+    // to PDF and pastes into Word. (The Markdown version travels with the project in Git.)
     const exportFDS = () => {
-        const md = generateFDS(assembly, db);
-        saveAs(new Blob([md], { type: 'text/markdown' }), `${fileBase}_FDS.md`);
-    };
-
-    const exportSTCode = () => {
-        // Only code from entities assembled on this machine; with an empty
-        // assembly tree there is nothing to scope by, so export everything.
-        const scoped = assembledIds.size > 0;
-        const inScope = (e: { id: string }) => !scoped || assembledIds.has(e.id);
-        let allCode = '';
-        const allEntities = [...units, ...ems, ...cms].filter(inScope);
-        for (const e of allEntities) {
-            if (e.code) allCode += `// === ${e.name} ===\n${e.code}\n\n`;
-        }
-        for (const fb of library.filter(inScope)) {
-            if (fb.code) allCode += `// === ${fb.name} (Library) ===\n${fb.code}\n\n`;
-        }
-        saveAs(new Blob([allCode], { type: 'text/plain' }), `${fileBase}_code.st`);
+        const html = fdsToHtml(buildFds(assembly, db, { codebase, author: useStore.getState().activeUser || getOsUsername() }));
+        saveAs(new Blob([html], { type: 'text/html' }), `${fileBase}_FDS.html`);
     };
 
     // ─── BOM Acquisti: the machine SBOM is the single source of truth ──
@@ -298,9 +268,7 @@ Export anyway?`)) {
         'data:compare': handleCompare,
         'data:l5x': () => downloadL5X(assembly, db),
         'data:tia': handleTia,
-        'data:st': exportSTCode,
         'data:json': exportJSON,
-        'data:gitzip': handleGitZip,
         'data:bom': exportProcurementBOM,
         'data:fds': exportFDS,
         'data:dev-times': exportDevTimesTXT,
@@ -312,7 +280,6 @@ Export anyway?`)) {
 
     // Keep the native-menu action map pointing at the latest handlers
     menuActionsRef.current = {
-        'export:gitzip': handleGitZip,
         'export:l5x': () => downloadL5X(assembly, db),
         'export:bom': exportProcurementBOM,
         'export:fds': exportFDS,
@@ -322,19 +289,17 @@ Export anyway?`)) {
 
     // ─── Export Cards (grouped) ───────────────────────────────
     const exports = [
-        { group: 'Project & Version Control', icon: <Database size={24} />, title: 'Full Project JSON', desc: 'Complete project data. Save/restore your work.', color: 'var(--sky)', bg: 'rgba(45, 212, 191, 0.1)', action: exportJSON },
-        { group: 'Project & Version Control', icon: <FolderGit2 size={24} />, title: 'ZIP for Git', desc: 'One JSON per assembled entity + SCL scaffolding, PLC tags and HMI alarms. Re-importable.', color: 'var(--cm-color)', bg: 'var(--orange-bg)', action: handleGitZip },
-        { group: 'Documentation & Analysis', icon: <BookOpen size={24} />, title: 'FDS Documentation', desc: 'FDS generated automatically from the Assembly tree.', color: 'var(--purple)', bg: 'var(--purple-bg)', action: exportFDS },
+        { group: 'Project', icon: <Database size={24} />, title: 'Project file (JSON)', desc: 'The whole machine in one file, the same as File → Save as: blocks, assembly, SBOM, topology and the code base link. Opens again with File → Open; keep it in Git.', color: 'var(--sky)', bg: 'rgba(45, 212, 191, 0.1)', action: exportJSON },
+        { group: 'Documentation & Analysis', icon: <BookOpen size={24} />, title: 'Functional Design Specification', desc: 'What the machine does and how, part by part, for the manual writers: functions, alarms, signals, components. Changes not approved are marked. Opens in a browser, prints to PDF, pastes into Word.', color: 'var(--purple)', bg: 'var(--purple-bg)', action: exportFDS },
         { group: 'Documentation & Analysis', icon: <FileSpreadsheet size={24} />, title: 'Variables CSV', desc: 'All variables across the whole architecture.', color: 'var(--un-color)', bg: 'rgba(45, 212, 191, 0.1)', action: exportVariablesCSV },
         { group: 'Documentation & Analysis', icon: <ShieldAlert size={24} />, title: 'Alarms CSV', desc: 'All alarms with ID, levels, triggers.', color: 'var(--red)', bg: 'var(--red-bg)', action: exportAlarmsCSV },
         { group: 'Documentation & Analysis', icon: <Share2 size={24} />, title: 'I/O Signals CSV', desc: 'All I/O signals with addresses.', color: 'var(--em-color)', bg: 'var(--green-bg)', action: exportIOCSV },
         { group: 'Documentation & Analysis', icon: <FileText size={24} />, title: 'CSV DFMEA', desc: 'Full DFMEA matrix with RPN.', color: 'var(--yellow)', bg: 'var(--yellow-bg)', action: exportDFMEACSV },
-        { group: 'PLC Code', icon: <Code size={24} />, title: 'Structured Text Package', desc: 'Structured Text code of the entities assembled on the machine.', color: 'var(--text)', bg: 'rgba(255,255,255,0.05)', action: exportSTCode },
         { group: 'PLC Code', icon: <Cpu size={24} />, title: 'L5X Studio 5000', desc: 'Controller project importable in Studio 5000: programs, tags, I/O aliases, AOIs and EtherNet/IP hardware.', color: 'var(--red)', bg: 'var(--red-bg)', action: () => downloadL5X(assembly, db) },
         { group: 'PLC Code', icon: <Cpu size={24} />, title: 'TIA Portal (Openness)', desc: 'Complete package: SCL/UDT sources, hardware with exact order numbers, tags and a C# TIA Openness builder that builds the project on the engineering PC. Blocks imported from TIA Portal go back as the original objects (LAD/FBD/SCL as they were).', color: 'var(--sky)', bg: 'rgba(45, 212, 191, 0.1)', action: handleTia },
         { group: 'Purchasing', icon: <Package size={24} />, title: 'Purchasing BOM (CSV)', desc: 'Machine bill of materials from the SBOM: internal/supplier codes, type, quantity and firmware. Ready for purchasing.', color: 'var(--green)', bg: 'var(--green-bg)', action: exportProcurementBOM },
     ];
-    const exportGroups = ['PLC Code', 'Documentation & Analysis', 'Purchasing', 'Project & Version Control'];
+    const exportGroups = ['PLC Code', 'Documentation & Analysis', 'Purchasing', 'Project'];
 
     return (
         <div>
@@ -343,9 +308,6 @@ Export anyway?`)) {
                     <Download size={24} style={{ color: 'var(--sky)' }} />
                     Verify and export
                 </h1>
-                <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', marginTop: 4 }}>
-                    First use <strong>Verify project</strong> in the bar above, then generate what you need.
-                </p>
             </div>
 
             <div className="export-grid">

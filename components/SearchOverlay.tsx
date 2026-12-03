@@ -30,7 +30,6 @@ const COMMANDS: Command[] = [
     { id: 'verify', label: 'Verify project', icon: <CheckSquare size={14} />, action: 'tools:verify' },
     { id: 'compare', label: 'Compare with library / another project…', icon: <RefreshCw size={14} />, action: 'tools:compare' },
     { id: 'exp-l5x', label: 'Export: Studio 5000 L5X', icon: <Cpu size={14} />, action: 'export:l5x' },
-    { id: 'exp-git', label: 'Export: ZIP for Git', icon: <FolderGit2 size={14} />, action: 'export:gitzip' },
     { id: 'exp-bom', label: 'Export: Purchasing BOM (CSV)', icon: <Package size={14} />, action: 'export:bom' },
     { id: 'users', label: 'User management…', icon: <Users size={14} />, action: 'settings:users' },
     { id: 'sidebar', label: 'Collapse / expand sidebar', kbd: 'Ctrl+B', icon: <PanelLeftClose size={14} />, action: 'view:sidebar' },

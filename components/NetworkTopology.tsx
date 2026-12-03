@@ -8,6 +8,11 @@ import { HardwareItem } from '../types/machine';
 import { Plus, Trash2, Cpu, HardDrive, Wifi, Server, MonitorSmartphone, Shield, Lock, ZoomIn, ZoomOut, Maximize2 } from 'lucide-react';
 import { generateId } from '../lib/helpers';
 import { newSbomItem } from '../lib/hardware';
+import { CommitInput } from './CommitInput';
+import { PURDUE_LEVELS, BAND_H, bandY, levelOfY, guessPurdue, effectiveZones, zoneOfRow, vectorMax, hasVector } from '../lib/security';
+import type { PurdueLevel } from '../types/machine';
+import { addZone, updateZone, deleteZone, setRowZone } from '../lib/securityActions';
+import { useNavigate } from 'react-router-dom';
 
 // ─── Types ──────────────────────────────────────────────────
 interface TopoNode {
@@ -143,8 +148,24 @@ export const NetworkTopology: React.FC<NetworkTopologyProps> = ({ sbom }) => {
     const svgRef = useRef<SVGSVGElement>(null);
     const containerRef = useRef<HTMLDivElement>(null);
 
-    const [nodes, setNodes] = useState<TopoNode[]>([]);
-    const [edges, setEdges] = useState<TopoEdge[]>([]);
+    // The map lives in the store (assembly.networkNodes / networkEdges), so it
+    // follows imports, "From code base" and project loads while it is open.
+    // Only the node being dragged is kept here until the mouse is released.
+    const storeNodes = (assembly.networkNodes || []) as TopoNode[];
+    const storeEdges = (assembly.networkEdges || []) as TopoEdge[];
+    const [dragPos, setDragPos] = useState<{ id: string; x: number; y: number } | null>(null);
+    // a node whose SBOM row was deleted cannot be edited any more: it leaves the map, with its links
+    const sbomIds = useMemo(() => new Set(sbom.map(i => i.id)), [sbom]);
+    const nodes = useMemo(
+        () => storeNodes
+            .filter(n => sbomIds.has(n.sbomId))
+            .map(n => (dragPos && n.id === dragPos.id ? { ...n, x: dragPos.x, y: dragPos.y } : n)),
+        [storeNodes, sbomIds, dragPos]
+    );
+    const edges = useMemo(() => {
+        const ids = new Set(nodes.map(n => n.id));
+        return storeEdges.filter(e => ids.has(e.source) && ids.has(e.target));
+    }, [storeEdges, nodes]);
     const [draggingId, setDraggingId] = useState<string | null>(null);
     const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
     const [connecting, setConnecting] = useState<string | null>(null);
@@ -161,24 +182,23 @@ export const NetworkTopology: React.FC<NetworkTopologyProps> = ({ sbom }) => {
     const [panStart, setPanStart] = useState({ x: 0, y: 0 });
     const [zoom, setZoom] = useState(1);
 
-    const updateEdge = (edgeId: string, updates: Partial<TopoEdge>) => {
-        const next = edges.map(ed => ed.id === edgeId ? { ...ed, ...updates } : ed);
-        setEdges(next);
-        persist(nodes, next);
-    };
+    // IEC 62443 view: Purdue bands, zone areas, colour of the links
+    const navigate = useNavigate();
+    const [showPurdue, setShowPurdue] = useState(true);
+    const [showZones, setShowZones] = useState(true);
+    const [colorBy, setColorBy] = useState<'zone' | 'protocol'>('zone');
+    const [newZone, setNewZone] = useState('');
+    const zones = useMemo(() => effectiveZones({ securityZones: assembly.securityZones, sbom }), [assembly.securityZones, sbom]);
+    const zoneOfNode = useCallback((n: TopoNode | undefined) => n ? zoneOfRow(zones, sbom.find(i => i.id === n.sbomId)) : undefined, [zones, sbom]);
 
-    // Load from store on mount
-    useEffect(() => {
-        if (assembly.networkNodes && assembly.networkNodes.length > 0) {
-            setNodes(assembly.networkNodes as TopoNode[]);
-            setEdges((assembly.networkEdges || []) as TopoEdge[]);
-        }
-    }, []);
-
-    // Persist changes
+    // Persist changes (the store is the only copy of the map)
     const persist = useCallback((n: TopoNode[], e: TopoEdge[]) => {
         updateNetworkTopology(n, e);
     }, [updateNetworkTopology]);
+
+    const updateEdge = (edgeId: string, updates: Partial<TopoEdge>) => {
+        persist(nodes, edges.map(ed => ed.id === edgeId ? { ...ed, ...updates } : ed));
+    };
 
     // Helpers
     const screenToSvg = (clientX: number, clientY: number) => {
@@ -189,6 +209,13 @@ export const NetworkTopology: React.FC<NetworkTopologyProps> = ({ sbom }) => {
             y: (clientY - rect.top - pan.y) / zoom
         };
     };
+
+    // Fit the map on open (the Purdue bands start far from the origin)
+    useEffect(() => {
+        const t = setTimeout(() => { if (nodes.length) centerCanvas(nodes); }, 30);
+        return () => clearTimeout(t);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
 
     // ─── Wheel zoom at cursor (same model as the Albero diagram) ──
     useEffect(() => {
@@ -325,18 +352,16 @@ export const NetworkTopology: React.FC<NetworkTopologyProps> = ({ sbom }) => {
             const pos = screenToSvg(e.clientX, e.clientY);
             const nx = Math.round((pos.x - dragOffset.x) / GRID) * GRID;
             const ny = Math.round((pos.y - dragOffset.y) / GRID) * GRID;
-            setNodes(prev => prev.map(n => n.id === draggingId ? { ...n, x: nx, y: ny } : n));
+            setDragPos({ id: draggingId, x: nx, y: ny });
         }
     };
 
     const handleMouseUp = () => {
         if (draggingId) {
-            // Use functional updater to bypass state delay and persist coordinates cleanly
-            setNodes(currentNodes => {
-                persist(currentNodes, edges);
-                return currentNodes;
-            });
+            // a plain click (no move) leaves the map untouched
+            if (dragPos) persist(nodes, edges);
             setDraggingId(null);
+            setDragPos(null);
         }
         if (isPanning) {
             setIsPanning(false);
@@ -375,9 +400,7 @@ export const NetworkTopology: React.FC<NetworkTopologyProps> = ({ sbom }) => {
             if (!exists) {
                 const newEdgeId = generateId();
                 const newEdge = { id: newEdgeId, source: connecting, target: nodeId };
-                const newEdges = [...edges, newEdge];
-                setEdges(newEdges);
-                persist(nodes, newEdges);
+                persist(nodes, [...edges, newEdge]);
 
                 // Automatically select and open the configuration popover at the connection midpoint
                 setSelectedEdgeId(newEdgeId);
@@ -409,9 +432,7 @@ export const NetworkTopology: React.FC<NetworkTopologyProps> = ({ sbom }) => {
             type: item.type || 'Hardware',
             note: item.notes || '',
         };
-        const next = [...nodes, newNode];
-        setNodes(next);
-        persist(next, edges);
+        persist([...nodes, newNode], edges);
     };
 
     // new device (SBOM row + map node) and edit of the selected one
@@ -426,29 +447,54 @@ export const NetworkTopology: React.FC<NetworkTopologyProps> = ({ sbom }) => {
         setCreating(false);
     };
     const selItem = selectedNodeId ? sbom.find(i => i.id === nodes.find(n => n.id === selectedNodeId)?.sbomId) : undefined;
-    const patchItem = (u: Partial<HardwareItem>) => {
-        if (selItem) useStore.getState().updateAssemblySBOM(sbom.map(i => i.id === selItem.id ? { ...i, ...u } : i));
+    // read the SBOM fresh from the store: a field can save while the panel is closing
+    const patchItem = (id: string, u: Partial<HardwareItem>) => {
+        const st = useStore.getState();
+        st.updateAssemblySBOM((st.assembly.sbom || []).map(i => i.id === id ? { ...i, ...u } : i));
+    };
+    const renameItem = (item: HardwareItem, name: string) => {
+        if (item.sourcePartId) useStore.getState().overrideSbomRow(item.id, { ...(item.overrides || {}), hardware: name });
+        else patchItem(item.id, { hardware: name });
     };
     const fieldStyle: React.CSSProperties = { fontSize: 12, padding: '5px 7px', background: '#1e293b', border: '1px solid #475569', color: '#f8fafc', borderRadius: 4, minWidth: 0, width: '100%' };
     const btnStyle: React.CSSProperties = { flex: 1, fontSize: 11, fontWeight: 600, padding: '6px 8px', background: '#334155', border: 'none', color: '#f8fafc', borderRadius: 4, cursor: 'pointer' };
     const panelBox: React.CSSProperties = { background: 'rgba(15,23,42,0.6)', border: '1px solid rgba(14,165,233,0.25)', borderRadius: 6, padding: 10 };
 
+    // Put each device in its Purdue band (level guessed from the name), zone by zone, two rows per band
+    const arrangeByPurdue = () => {
+        if (!nodes.length) return;
+        if (!confirm('Place every device on the map in the band of its Purdue level (guessed from its name, you can move them afterwards)?')) return;
+        const groups = new Map<PurdueLevel, TopoNode[]>();
+        for (const n of nodes) {
+            const row = sbom.find(i => i.id === n.sbomId);
+            const lvl = row ? guessPurdue(row) : levelOfY(n.y);
+            groups.set(lvl, [...(groups.get(lvl) || []), n]);
+        }
+        const placed: TopoNode[] = [];
+        for (const [lvl, list] of groups) {
+            list.sort((a, b) => (zoneOfNode(a)?.name || '~').localeCompare(zoneOfNode(b)?.name || '~') || a.label.localeCompare(b.label));
+            const perRow = list.length <= 8 ? list.length : Math.ceil(list.length / 2);
+            list.forEach((n, i) => placed.push({ ...n, x: 260 + (i % perRow) * (NODE_W + 50), y: bandY(lvl) + 60 + Math.floor(i / perRow) * (NODE_H + 40) }));
+        }
+        persist(placed, edges);
+        setShowPurdue(true);
+        centerCanvas(placed);
+    };
+    const moveToLevel = (nodeId: string, lvl: PurdueLevel) => {
+        persist(nodes.map(n => (n.id === nodeId ? { ...n, y: bandY(lvl) + 60 } : n)), edges);
+    };
+
     const removeNode = (nodeId: string) => {
-        const nextNodes = nodes.filter(n => n.id !== nodeId);
-        const nextEdges = edges.filter(e => e.source !== nodeId && e.target !== nodeId);
-        setNodes(nextNodes);
-        setEdges(nextEdges);
-        persist(nextNodes, nextEdges);
+        persist(nodes.filter(n => n.id !== nodeId), edges.filter(e => e.source !== nodeId && e.target !== nodeId));
         setSelectedNodeId(null);
     };
 
     const removeEdge = (edgeId: string) => {
-        const nextEdges = edges.filter(e => e.id !== edgeId);
-        setEdges(nextEdges);
-        persist(nodes, nextEdges);
+        persist(nodes, edges.filter(e => e.id !== edgeId));
+        if (selectedEdgeId === edgeId) { setSelectedEdgeId(null); setEdgePopupPos(null); }
     };
-    const centerCanvas = () => {
-        if (resolvedNodes.length === 0) {
+    const centerCanvas = (list: { x: number; y: number }[] = resolvedNodes) => {
+        if (list.length === 0) {
             setPan({ x: 0, y: 0 });
             setZoom(1);
             return;
@@ -458,7 +504,7 @@ export const NetworkTopology: React.FC<NetworkTopologyProps> = ({ sbom }) => {
         let minX = Infinity, maxX = -Infinity;
         let minY = Infinity, maxY = -Infinity;
 
-        resolvedNodes.forEach(node => {
+        list.forEach(node => {
             if (node.x < minX) minX = node.x;
             if (node.x + NODE_W > maxX) maxX = node.x + NODE_W;
             if (node.y < minY) minY = node.y;
@@ -552,6 +598,37 @@ export const NetworkTopology: React.FC<NetworkTopologyProps> = ({ sbom }) => {
                         {/* Background click target */}
                         <rect className="topo-bg" x="-5000" y="-5000" width="10000" height="10000" fill="transparent" />
 
+                        {/* Purdue levels: one horizontal band each; a device's level is the band it sits in */}
+                        {showPurdue && PURDUE_LEVELS.map((l, i) => (
+                            <g key={l.level} style={{ pointerEvents: 'none' }}>
+                                <rect x={-5000} y={bandY(l.level)} width={10000} height={BAND_H}
+                                    fill={l.level === '3.5' ? 'rgba(239,68,68,0.05)' : i % 2 ? 'rgba(148,163,184,0.035)' : 'rgba(148,163,184,0.065)'} />
+                                <line x1={-5000} x2={5000} y1={bandY(l.level)} y2={bandY(l.level)} stroke="rgba(148,163,184,0.25)" strokeDasharray="6,6" />
+                                <text x={(-pan.x) / zoom + 12} y={bandY(l.level) + 8 + 14 / Math.max(zoom, 0.4)} fill="rgba(148,163,184,0.75)" fontSize={14 / Math.max(zoom, 0.4)} fontWeight={700} fontFamily="'Rajdhani', sans-serif">
+                                    L{l.level} · {l.name.toUpperCase()}
+                                </text>
+                                <text x={(-pan.x) / zoom + 12} y={bandY(l.level) + 22 + 18 / Math.max(zoom, 0.4)} fill="rgba(148,163,184,0.45)" fontSize={10 / Math.max(zoom, 0.4)} fontFamily="'Rajdhani', sans-serif">{l.examples}</text>
+                            </g>
+                        ))}
+
+                        {/* Zones: a coloured area around the devices of each zone */}
+                        {showZones && zones.map(z => {
+                            const ms = resolvedNodes.filter(n => zoneOfNode(n)?.id === z.id);
+                            if (!ms.length) return null;
+                            const pad = 22;
+                            const x0 = Math.min(...ms.map(n => n.x)) - pad, y0 = Math.min(...ms.map(n => n.y)) - pad - 16;
+                            const x1 = Math.max(...ms.map(n => n.x + NODE_W)) + pad, y1 = Math.max(...ms.map(n => n.y + NODE_H)) + pad;
+                            const sl = vectorMax(z.slt);
+                            return (
+                                <g key={z.id} style={{ pointerEvents: 'none' }}>
+                                    <rect x={x0} y={y0} width={x1 - x0} height={y1 - y0} rx={14} fill={`${z.color}14`} stroke={z.color} strokeOpacity={0.7} strokeWidth={1.5} strokeDasharray="8,5" />
+                                    <text x={x0 + 12} y={y0 + 16} fill={z.color} fontSize={12} fontWeight={700} fontFamily="'Rajdhani', sans-serif">
+                                        {z.name.toUpperCase()}{hasVector(z.slt) ? `  ·  SL-T ${sl}` : '  ·  SL-T not set'}
+                                    </text>
+                                </g>
+                            );
+                        })}
+
                         {/* Edges */}
                         {edges.map(edge => {
                             const isEdgeSelected = selectedEdgeId === edge.id;
@@ -559,7 +636,14 @@ export const NetworkTopology: React.FC<NetworkTopologyProps> = ({ sbom }) => {
                             const coords = getEdgeCoords(edge);
                             if (!coords) return null;
 
-                            const colors = getProtocolColors(edge.protocol, isEdgeSelected);
+                            const zs = zoneOfNode(nodes.find(n => n.id === edge.source));
+                            const zt = zoneOfNode(nodes.find(n => n.id === edge.target));
+                            const isConduit = !!(zs && zt && zs.id !== zt.id);
+                            const colors = colorBy === 'protocol' || isEdgeSelected
+                                ? getProtocolColors(edge.protocol, isEdgeSelected)
+                                : isConduit ? { stroke: '#f8fafc', glow: 'rgba(248,250,252,0.25)', text: '#f8fafc' }
+                                    : zs && zt ? { stroke: zs.color, glow: `${zs.color}55`, text: zs.color }
+                                        : { stroke: '#475569', glow: 'rgba(71,85,105,0.1)', text: '#94a3b8' };
 
                             // Construct a highly detailed description of connection data to show directly on the network line
                             const displayParts = [];
@@ -581,10 +665,7 @@ export const NetworkTopology: React.FC<NetworkTopologyProps> = ({ sbom }) => {
 
                             if (edge.isEncrypted) displayParts.push('🔒');
                             if (edge.isFirewalled) displayParts.push('🛡️');
-                            if (edge.iecSecurityLevel && edge.iecSecurityLevel !== 'None') {
-                                const slMatch = edge.iecSecurityLevel.match(/SL\d/);
-                                displayParts.push(slMatch ? `[${slMatch[0]}]` : `[${edge.iecSecurityLevel}]`);
-                            }
+                            if (isConduit) displayParts.push(`⇄ conduit ${zs!.name} ↔ ${zt!.name}`);
                             const displayStr = displayParts.join(' ');
 
                             const pillW = Math.max(80, displayStr.length * 6.2 + 16);
@@ -687,6 +768,8 @@ export const NetworkTopology: React.FC<NetworkTopologyProps> = ({ sbom }) => {
                         {resolvedNodes.map(node => {
                             const color = typeColor[node.type] || '#0ea5e9';
                             const isSelected = selectedNodeId === node.id;
+                            const nz = zoneOfNode(node);
+                            const accent = nz?.color || color;
                             return (
                                 <g key={node.id} transform={`translate(${node.x}, ${node.y})`}>
                                     {/* Glow behind selected node */}
@@ -715,13 +798,14 @@ export const NetworkTopology: React.FC<NetworkTopologyProps> = ({ sbom }) => {
                                         onMouseDown={(e) => handleNodeMouseDown(e, node.id)}
                                     />
 
-                                    {/* Color accent bar */}
+                                    {/* Color accent bar: the zone colour (type colour when the device has no zone) */}
                                     <rect
                                         x={0} y={0}
-                                        width={4} height={NODE_H}
+                                        width={nz ? 6 : 4} height={NODE_H}
                                         rx={2} ry={2}
-                                        fill={color}
+                                        fill={accent}
                                     />
+
 
                                     {/* Label */}
                                     <text
@@ -759,15 +843,15 @@ export const NetworkTopology: React.FC<NetworkTopologyProps> = ({ sbom }) => {
                                         {node.note ? (node.note.length > 22 ? node.note.slice(0, 22) + '…' : node.note) : ''}
                                     </text>
 
-                                    {/* Type badge */}
+                                    {/* Type · zone · Purdue level */}
                                     <text
-                                        x={14} y={76}
+                                        x={14} y={78}
                                         fill="#94a3b8"
                                         fontSize="9"
                                         fontFamily="'Rajdhani', sans-serif"
                                         style={{ pointerEvents: 'none', textTransform: 'uppercase' }}
                                     >
-                                        {node.type}
+                                        {node.type} · <tspan fill={nz ? nz.color : '#64748b'} fontWeight={700}>{(nz ? nz.name : 'no zone').slice(0, 16)}</tspan> · L{levelOfY(node.y)}
                                     </text>
 
                                     {/* Connect handle (right) */}
@@ -1025,20 +1109,18 @@ export const NetworkTopology: React.FC<NetworkTopologyProps> = ({ sbom }) => {
                                     />
                                 </div>
 
-                                <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', marginTop: '2px' }}>
-                                    <label style={{ fontSize: '10px', color: '#cbd5e1' }}>Target Security Level (SL-T)</label>
-                                    <select
-                                        style={{ fontSize: '11px', padding: '4px', width: '100%', background: '#1e293b', border: '1px solid #475569', color: '#f8fafc', borderRadius: '4px' }}
-                                        value={edge.iecSecurityLevel || 'None'}
-                                        onChange={e => updateEdge(selectedEdgeId, { iecSecurityLevel: e.target.value })}
-                                    >
-                                        <option value="None">None (No measures)</option>
-                                        <option value="SL1: Basic Protection">SL1: Protezione da abusi casuali</option>
-                                        <option value="SL2: Protezione Media">SL2: Simple attacks (protected Modbus)</option>
-                                        <option value="SL3: Protezione Avanzata">SL3: Attacchi sofisticati (Consigliato PLC)</option>
-                                        <option value="SL4: Protezione Massima">SL4: Attacchi statali o mirati</option>
-                                    </select>
-                                </div>
+                                {(() => {
+                                    const za = zoneOfNode(nodes.find(n => n.id === edge.source)), zb = zoneOfNode(nodes.find(n => n.id === edge.target));
+                                    const txt = !za || !zb ? 'One end has no zone: give both devices a zone (IEC 62443).'
+                                        : za.id === zb.id ? `Inside the zone "${za.name}".`
+                                            : `Conduit ${za.name} ↔ ${zb.name}: its target security level (SL-T, per FR) is set on the Security page.`;
+                                    return (
+                                        <div style={{ fontSize: '10px', color: '#cbd5e1', lineHeight: 1.4, marginTop: 2 }}>
+                                            {txt}{' '}
+                                            {za && zb && za.id !== zb.id && <a href="#/security" style={{ color: '#38bdf8' }}>Open Security ›</a>}
+                                        </div>
+                                    );
+                                })()}
                             </div>
 
                             {/* Action Buttons */}
@@ -1073,8 +1155,16 @@ export const NetworkTopology: React.FC<NetworkTopologyProps> = ({ sbom }) => {
                 <div className="diagram-toolbar">
                     <button className="btn-icon" title="Zoom in" onClick={() => zoomCenter(1.25)}><ZoomIn size={15} /></button>
                     <button className="btn-icon" title="Zoom indietro" onClick={() => zoomCenter(1 / 1.25)}><ZoomOut size={15} /></button>
-                    <button className="btn-icon" title="Adatta e centra" onClick={centerCanvas}><Maximize2 size={15} /></button>
+                    <button className="btn-icon" title="Adatta e centra" onClick={() => centerCanvas()}><Maximize2 size={15} /></button>
                     <span className="diagram-zoom-label">{Math.round(zoom * 100)}%</span>
+                    <span className="diagram-sep" />
+                    <label className="diagram-check" title="Purdue levels as horizontal bands"><input type="checkbox" checked={showPurdue} onChange={e => setShowPurdue(e.target.checked)} /> Purdue</label>
+                    <label className="diagram-check" title="Coloured area around each IEC 62443 zone"><input type="checkbox" checked={showZones} onChange={e => setShowZones(e.target.checked)} /> Zones</label>
+                    <select className="diagram-select" value={colorBy} onChange={e => setColorBy(e.target.value as any)} title="Colour of the links">
+                        <option value="zone">Links: by zone</option>
+                        <option value="protocol">Links: by protocol</option>
+                    </select>
+                    <button className="btn-icon diagram-text-btn" title="Place every device in the band of its Purdue level (guessed from its name), grouped by zone" onClick={arrangeByPurdue}>Arrange by Purdue</button>
                 </div>
             </div>
 
@@ -1119,18 +1209,65 @@ export const NetworkTopology: React.FC<NetworkTopologyProps> = ({ sbom }) => {
                     {selItem && (
                         <div style={{ ...panelBox, display: 'flex', flexDirection: 'column', gap: 6 }}>
                             <div style={{ fontSize: 10, fontWeight: 700, color: '#38bdf8', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Selected device</div>
-                            <input key={`n-${selItem.id}`} style={fieldStyle} defaultValue={selItem.hardware} placeholder="Name / model"
-                                onBlur={e => selItem.sourcePartId
-                                    ? useStore.getState().overrideSbomRow(selItem.id, { ...(selItem.overrides || {}), hardware: e.target.value })
-                                    : patchItem({ hardware: e.target.value })} />
+                            <CommitInput key={`n-${selItem.id}`} style={fieldStyle} value={selItem.hardware} placeholder="Name / model"
+                                onCommit={v => renameItem(selItem, v)} />
                             <div style={{ display: 'flex', gap: 6 }}>
-                                <input key={`i-${selItem.id}`} style={{ ...fieldStyle, flex: 1 }} defaultValue={selItem.ipAddress || ''} placeholder="IP" onBlur={e => patchItem({ ipAddress: e.target.value })} />
-                                <input key={`f-${selItem.id}`} style={{ ...fieldStyle, flex: 1 }} defaultValue={selItem.firmware || ''} placeholder="Version / FW" onBlur={e => patchItem({ firmware: e.target.value })} />
+                                <CommitInput key={`i-${selItem.id}`} style={{ ...fieldStyle, flex: 1 }} value={selItem.ipAddress} placeholder="IP" onCommit={v => patchItem(selItem.id, { ipAddress: v.trim() })} />
+                                <CommitInput key={`f-${selItem.id}`} style={{ ...fieldStyle, flex: 1 }} value={selItem.firmware} placeholder="Version / FW" onCommit={v => patchItem(selItem.id, { firmware: v })} />
                             </div>
-                            <input key={`t-${selItem.id}`} style={fieldStyle} defaultValue={selItem.notes || ''} placeholder="Notes" onBlur={e => patchItem({ notes: e.target.value })} />
+                            <CommitInput key={`t-${selItem.id}`} style={fieldStyle} value={selItem.notes} placeholder="Notes" onCommit={v => patchItem(selItem.id, { notes: v })} />
+                            <div style={{ display: 'flex', gap: 6 }}>
+                                <select style={{ ...fieldStyle, flex: 1 }} title="IEC 62443 zone" value={zoneOfRow(zones, selItem)?.name || ''}
+                                    onChange={e => {
+                                        if (e.target.value === '__new') {
+                                            const n = prompt('Name of the new zone (e.g. Machine control, Remote access, Safety):');
+                                            const z = n ? addZone(n) : null;
+                                            if (z) setRowZone(selItem.id, z.name);
+                                        } else setRowZone(selItem.id, e.target.value);
+                                    }}>
+                                    <option value="">No zone</option>
+                                    {zones.map(z => <option key={z.id} value={z.name}>Zone: {z.name}</option>)}
+                                    <option value="__new">+ New zone…</option>
+                                </select>
+                                {selectedNodeId && (
+                                    <select style={{ ...fieldStyle, width: 74, flex: '0 0 auto' }} title="Purdue level (moves the device to that band)"
+                                        value={levelOfY(nodes.find(n => n.id === selectedNodeId)?.y || 0)}
+                                        onChange={e => moveToLevel(selectedNodeId, e.target.value as PurdueLevel)}>
+                                        {PURDUE_LEVELS.map(l => <option key={l.level} value={l.level}>L{l.level}</option>)}
+                                    </select>
+                                )}
+                            </div>
                             <div style={{ fontSize: 9, color: '#64748b' }}>Remove it from the map with the red ✕ on the device; its SBOM row stays.</div>
                         </div>
                     )}
+
+                    {/* IEC 62443 zones */}
+                    <div style={{ ...panelBox, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                            <span style={{ fontSize: 10, fontWeight: 700, color: '#38bdf8', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Zones (IEC 62443)</span>
+                            <button style={{ ...btnStyle, flex: '0 0 auto', padding: '2px 8px', fontSize: 10 }} onClick={() => navigate('/security')} title="Target security levels, checks and the 62443-3-3 checklist">Security ›</button>
+                        </div>
+                        {zones.length === 0 && <div style={{ fontSize: 10, color: '#64748b' }}>No zones yet. A zone groups devices with the same security needs; links between zones are conduits.</div>}
+                        {zones.map(z => {
+                            const count = sbom.filter(r => zoneOfRow(zones, r)?.id === z.id).length;
+                            return (
+                                <div key={z.id} style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                                    <input type="color" value={z.color} onChange={e => updateZone(z.id, { color: e.target.value })} title="Zone colour"
+                                        style={{ width: 22, height: 22, padding: 0, border: 'none', background: 'none', cursor: 'pointer', flexShrink: 0 }} />
+                                    <CommitInput key={`z-${z.id}`} style={{ ...fieldStyle, flex: 1, padding: '3px 6px' }} value={z.name} onCommit={v => v.trim() && updateZone(z.id, { name: v.trim() })} />
+                                    <span style={{ fontSize: 10, color: '#94a3b8', width: 18, textAlign: 'right' }} title="Devices">{count}</span>
+                                    <button style={{ background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer', padding: 2 }} title="Delete the zone (its devices stay, with no zone)"
+                                        onClick={() => { if (confirm(`Delete the zone "${z.name}"? Its ${count} device(s) stay, with no zone.`)) deleteZone(z.id); }}><Trash2 size={12} /></button>
+                                </div>
+                            );
+                        })}
+                        <div style={{ display: 'flex', gap: 5 }}>
+                            <input style={{ ...fieldStyle, flex: 1, padding: '3px 6px' }} placeholder="New zone name" value={newZone} onChange={e => setNewZone(e.target.value)}
+                                onKeyDown={e => { if (e.key === 'Enter' && newZone.trim()) { addZone(newZone); setNewZone(''); } }} />
+                            <button style={{ ...btnStyle, flex: '0 0 auto', padding: '3px 8px' }} disabled={!newZone.trim()} onClick={() => { addZone(newZone); setNewZone(''); }}>Add</button>
+                        </div>
+                        {selItem && <div style={{ fontSize: 9, color: '#64748b' }}>Selected device: choose its zone above, in "Selected device".</div>}
+                    </div>
 
                     {availableItems.length === 0 ? (
                         <div style={{ fontSize: '12px', color: '#475569', textAlign: 'center', padding: '24px 8px' }}>

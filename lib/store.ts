@@ -22,7 +22,7 @@ import {
 } from './defaults';
 import { generateId, createEmptyBlock } from './helpers';
 import { bumpVersion, META_KEYS } from './releaseCheck';
-import { isAssemblable } from './deviation';
+import { isAssemblable, contentHash, snapshotOf } from './deviation';
 import { normalizeProjectData, normalizeEntityListsOnly, emptyAssembly } from './normalize';
 
 type TabId = 'info' | 'variables' | 'alarms' | 'io' | 'dfmea' | 'code' | 'revisions' | 'devtimes' | 'bom';
@@ -105,6 +105,8 @@ interface AMAState {
     updateAssemblySBOM: (sbom: HardwareItem[]) => void;
     /** Machine-specific change of a derived SBOM row; null returns it to the code base values. */
     overrideSbomRow: (rowId: string, overrides: HardwareOverrides | null) => void;
+    /** Machine: put a block back to the code base version kept in baseSnapshot. */
+    revertToCodebase: (id: string) => void;
     /** Takes a derived part off this machine (customer request); it stays off on re-sync. */
     removeSbomPart: (rowId: string) => void;
     restoreSbomPart: (partId: string) => void;
@@ -243,13 +245,23 @@ export const useStore = create<AMAState>((set, get) => {
         };
     };
 
+    // Machine rule: the first change to a block taken from the code base keeps a copy of
+    // the code base version on the block, so the machine can always show (and the
+    // documents can list) exactly what differs, and go back to it.
+    const keepCodebaseCopy = (prev: any, next: any) => {
+        if (get().workspaceKind !== 'machine' || prev.origin !== 'codebase' || !prev.baseline) return next;
+        if (next.baseSnapshot || prev.baseSnapshot) return { ...next, baseSnapshot: next.baseSnapshot || prev.baseSnapshot };
+        if (contentHash(prev) !== prev.baseline) return next;   // already different, original unknown
+        return { ...next, baseSnapshot: snapshotOf(prev) };
+    };
+
     const patchEntity = (nodeId: string, updater: (e: any) => any, level?: EntityLevel) => {
         const s = get();
         const keys: readonly ListKey[] = level ? [listKeyOfLevel(level)] : LIST_KEYS;
         for (const key of keys) {
             if ((s[key] as BlockBase[]).some(e => e.id === nodeId)) {
                 set(s2 => ({
-                    [key]: (s2[key] as any[]).map(e => e.id === nodeId ? demoteIfReleased(e, updater(e)) : e),
+                    [key]: (s2[key] as any[]).map(e => e.id === nodeId ? keepCodebaseCopy(e, demoteIfReleased(e, updater(e))) : e),
                 } as Partial<AMAState>));
                 return true;
             }
@@ -519,6 +531,20 @@ export const useStore = create<AMAState>((set, get) => {
     restoreSbomPart: (partId) => set(s => {
         const assembly = { ...s.assembly, sbomRemoved: (s.assembly.sbomRemoved || []).filter(r => r.partId !== partId) };
         return { assembly: { ...assembly, sbom: syncSbomFromAssembly({ ...s, assembly }) } };
+    }),
+    revertToCodebase: (id) => set(s => {
+        const out: Partial<AMAState> = {};
+        for (const key of LIST_KEYS) {
+            const list = s[key] as any[];
+            const e = list.find(x => x.id === id);
+            if (!e?.baseSnapshot) continue;
+            const back = { ...e.baseSnapshot, id: e.id, level: e.level, status: e.status, revisions: e.revisions, origin: e.origin, baseline: e.baseline, tia: e.tia, lastModifiedBy: e.lastModifiedBy };
+            (out as any)[key] = list.map(x => (x.id === id ? back : x));
+            const assembly = s.assembly;
+            const next = { ...s, ...out } as any;
+            out.assembly = { ...assembly, sbom: syncSbomFromAssembly(next) };
+        }
+        return out;
     }),
     updateNetworkTopology: (nodes, edges) => set(s => ({
         assembly: { ...s.assembly, networkNodes: nodes, networkEdges: edges }

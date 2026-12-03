@@ -5,6 +5,8 @@
 //     "what is done / what is next" list
 // Actions live in the ribbon; the start cards just trigger the same commands.
 // ============================================================
+import { CommitInput } from '../components/CommitInput';
+import type { MachineGamp } from '../types/machine';
 import React, { useMemo, useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Link2, FolderOpen, Download, Check, Circle, ArrowRight, RefreshCw } from 'lucide-react';
@@ -94,6 +96,9 @@ export const ProjectPage: React.FC = () => {
                 </div>
             </section>
 
+            {/* GAMP 5: document control and classification of the system (FDS) */}
+            <GampCard />
+
             <section className="project-card">
                 <h2>Code base</h2>
                 {codebase ? (
@@ -146,5 +151,70 @@ export const ProjectPage: React.FC = () => {
                 </ol>
             </section>
         </div>
+    );
+};
+
+
+// ─── GAMP 5 data of the machine ───────────────────────────────
+const GAMP_CAT: Record<number, string> = {
+    1: '1 – Infrastructure software',
+    3: '3 – Non-configured product',
+    4: '4 – Configured product',
+    5: '5 – Custom application',
+};
+
+const GampCard: React.FC = () => {
+    const gamp = useStore(s => s.assembly.gamp) || {};
+    const set = (u: Partial<MachineGamp>) => useStore.getState().updateAssemblyMeta({ gamp: { ...(useStore.getState().assembly.gamp || {}), ...u } } as any);
+    const approvals = gamp.approvals?.length ? gamp.approvals : [{ role: 'Prepared by', name: '' }, { role: 'Reviewed by', name: '' }, { role: 'Approved by (customer)', name: '' }];
+    const revisions = gamp.revisions || [];
+    return (
+        <section className="project-card">
+            <h2>GAMP 5 · FDS document</h2>
+            <p className="project-lead" style={{ marginTop: 0 }}>Used by the Functional Design Specification: document control, the GxP assessment and the GAMP category of the system. The category of each block is set in the block (Info tab).</p>
+            <div className="project-form">
+                <label>Document number<CommitInput className="input" value={gamp.documentNumber} placeholder="e.g. FDS-TP200-001" onCommit={v => set({ documentNumber: v })} /></label>
+                <label>Customer<CommitInput className="input" value={gamp.customer} onCommit={v => set({ customer: v })} /></label>
+                <label>URS reference<CommitInput className="input" value={gamp.ursReference} placeholder="Customer URS number and revision" onCommit={v => set({ ursReference: v })} /></label>
+                <label>GxP impact of the system
+                    <select className="input" value={gamp.gxpAssessment || ''} onChange={e => set({ gxpAssessment: (e.target.value || undefined) as any })}>
+                        <option value="">not assessed</option>
+                        <option value="Direct">Direct impact (GxP)</option>
+                        <option value="Indirect">Indirect impact</option>
+                        <option value="None">No impact</option>
+                    </select>
+                </label>
+                <label>GAMP category of the system
+                    <select className="input" value={gamp.systemCategory || ''} onChange={e => set({ systemCategory: (Number(e.target.value) || undefined) as any })}>
+                        <option value="">not set (usually 5 for a machine application)</option>
+                        {[1, 3, 4, 5].map(c => <option key={c} value={c}>{GAMP_CAT[c]}</option>)}
+                    </select>
+                </label>
+                <label className="wide">Intended use<CommitInput className="input" value={gamp.intendedUse} placeholder="What the machine is used for in the customer process" onCommit={v => set({ intendedUse: v })} /></label>
+                <label className="wide">Risk-based approach<CommitInput className="input" value={gamp.riskApproach} placeholder="e.g. Functional risk assessment per GAMP 5 (DFMEA of the blocks); critical functions tested at FAT and SAT" onCommit={v => set({ riskApproach: v })} /></label>
+            </div>
+
+            <h4 className="instance-sub">Approvals</h4>
+            {approvals.map((a, i) => (
+                <div key={i} className="instance-param">
+                    <CommitInput className="input input-sm" value={a.role} onCommit={v => set({ approvals: approvals.map((x, j) => (j === i ? { ...x, role: v } : x)) })} />
+                    <CommitInput className="input input-sm" value={a.name} placeholder="Name" onCommit={v => set({ approvals: approvals.map((x, j) => (j === i ? { ...x, name: v } : x)) })} />
+                    <button className="btn btn-ghost btn-sm" title="Remove" onClick={() => set({ approvals: approvals.filter((_, j) => j !== i) })}>✕</button>
+                </div>
+            ))}
+            <button className="btn btn-secondary btn-sm" onClick={() => set({ approvals: [...approvals, { role: '', name: '' }] })}>+ Approval</button>
+
+            <h4 className="instance-sub">Revision history</h4>
+            {revisions.map((r, i) => (
+                <div key={i} className="instance-param">
+                    <CommitInput className="input input-sm" style={{ width: 60 }} value={r.rev} placeholder="Rev" onCommit={v => set({ revisions: revisions.map((x, j) => (j === i ? { ...x, rev: v } : x)) })} />
+                    <CommitInput className="input input-sm" style={{ width: 110 }} value={r.date} placeholder="YYYY-MM-DD" onCommit={v => set({ revisions: revisions.map((x, j) => (j === i ? { ...x, date: v } : x)) })} />
+                    <CommitInput className="input input-sm" style={{ width: 140 }} value={r.author} placeholder="Author" onCommit={v => set({ revisions: revisions.map((x, j) => (j === i ? { ...x, author: v } : x)) })} />
+                    <CommitInput className="input input-sm" value={r.description} placeholder="What changed" onCommit={v => set({ revisions: revisions.map((x, j) => (j === i ? { ...x, description: v } : x)) })} />
+                    <button className="btn btn-ghost btn-sm" title="Remove" onClick={() => set({ revisions: revisions.filter((_, j) => j !== i) })}>✕</button>
+                </div>
+            ))}
+            <button className="btn btn-secondary btn-sm" onClick={() => set({ revisions: [...revisions, { rev: String.fromCharCode(65 + revisions.length), date: new Date().toISOString().slice(0, 10), author: useStore.getState().activeUser || '', description: revisions.length ? '' : 'First issue' }] })}>+ Revision</button>
+        </section>
     );
 };

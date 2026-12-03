@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { defaultLibraryFBs, defaultUnits, defaultEMs, defaultCMs, defaultAssembly } from '../lib/defaults';
-import { mergeFromCodebase, isAdjusted, isAssemblable, contentHash } from '../lib/deviation';
+import { mergeFromCodebase, isAdjusted, isAssemblable, contentHash, blockDeviations, sbomDeviations } from '../lib/deviation';
+import { getAssemblyDFMEA } from '../lib/helpers';
+import { buildFds, fdsToHtml } from '../lib/fds';
+import { effectiveZones, deriveConduits, securityChecks, checklistResult, levelOfY, bandY, guessPurdue, deviceSlc, proposeSlt, securityGaps, zoneSlc } from '../lib/security';
+import { blockApproval, blockKey, blockHash, needsApproval } from '../lib/deviation';
+import { normalizeProjectData } from '../lib/normalize';
+import { REQUIREMENTS_62443_3_3 } from '../lib/iec62443Catalog';
 import { releaseIssues, errorsOf, bumpVersion } from '../lib/releaseCheck';
 import { releaseBlock, revokeAcceptance } from '../lib/releaseActions';
 import { suggestFor, blockRisk, componentRisks, needsAttention, rpnBand } from '../lib/dfmeaGuide';
@@ -259,6 +265,141 @@ test('importing a PLC project into the code base adds blocks as Draft and the ha
     const r2 = addProjectToCodebase(project);                                       // same project again
     assert.equal(r2.added, 0); assert.equal(r2.skipped, 1); assert.equal(r2.hardwareAdded, 0);
     assert.equal(useStore.getState().assembly.sbom.length, 1);
+});
+
+console.log('machine against the code base');
+test('editing a code base block on a machine keeps the code base copy and lists the changes', () => {
+    const cm = { ...createEmptyBlock('CM', 'CM_Valve'), description: 'Opens the valve.', code: 'x := 1;', status: 'Released' } as any;
+    const { lists } = mergeFromCodebase(empty, { ...empty, controlModules: [cm] });
+    useStore.setState({ workspaceKind: 'machine', ...lists, assembly: { ...defaultAssembly, tree: [], sbom: [] } } as any);
+    const id = lists.controlModules[0].id;
+    useStore.getState().updateEntity(id, 'CM', { description: 'Opens the valve twice.' });
+    useStore.getState().addAlarm(id, { id: 'a1', alarmId: 'ALM_1', message: 'Valve stuck', level: 'Fault', triggerVariable: 'x', action: 'Stop', linkedModules: [] } as any);
+    const e = useStore.getState().controlModules[0] as any;
+    assert.ok(isAdjusted(e));
+    assert.equal(e.baseSnapshot.description, 'Opens the valve.');
+    const ch = blockDeviations(e).map(c => c.text).join('|');
+    assert.match(ch, /Description/); assert.match(ch, /Alarm added: ALM_1/);
+    useStore.getState().revertToCodebase(id);
+    assert.ok(!isAdjusted(useStore.getState().controlModules[0]));
+});
+test('SBOM: rows added on the machine and changed derived rows are deviations', () => {
+    const d = sbomDeviations([
+        { id: '1', type: 'Hardware', hardware: 'Extra drive', firmware: '', quantity: 1, notes: '' },
+        { id: '2', type: 'Hardware', hardware: 'Motor', firmware: '', quantity: 3, notes: '', sourcePartId: 'p', overrides: { quantity: 3 } },
+        { id: '3', type: 'Hardware', hardware: 'Switch', firmware: '', quantity: 1, notes: '', fromCodebase: true, codebaseKey: 'hardware|switch||' },
+    ] as any);
+    assert.equal(d.length, 2);
+});
+test('machine DFMEA includes assigned function blocks and goes past missing blocks', () => {
+    const fb = { ...createEmptyBlock('FB', 'FB_Drive'), dfmea: [dfmea({ rpn: undefined, severity: 4, occurrence: 5, detection: 6 })] } as any;
+    const cm = { ...createEmptyBlock('CM', 'CM_Motor'), assignedFBs: [fb.id], dfmea: [dfmea()] } as any;
+    const tree = [{ id: 'n0', refId: 'missing', level: 'UN', children: [{ id: 'n1', refId: cm.id, level: 'CM', children: [] }] }];
+    const all = getAssemblyDFMEA({ library: [fb], units: [], equipmentModules: [], controlModules: [cm], assembly: { tree } });
+    assert.equal(all.length, 2);
+    assert.ok(all.some(d => d.rpn === 120 && /FB_Drive/.test(d.context)));
+});
+test('FDS: descriptions first, deviations marked NOT APPROVED', () => {
+    const st = useStore.getState();
+    const id = st.controlModules[0].id;
+    st.updateEntity(id, 'CM', { description: 'Changed here.' });
+    const s2 = useStore.getState();
+    const html = fdsToHtml(buildFds({ ...defaultAssembly, name: 'M1', tree: [{ id: 'n', refId: id, level: 'CM', children: [] }], sbom: [] } as any,
+        { library: s2.library, units: s2.units, equipmentModules: s2.equipmentModules, controlModules: s2.controlModules } as any));
+    assert.match(html, /Functional description/); assert.match(html, /Changed here\./); assert.match(html, /NOT APPROVED/);
+});
+
+console.log('IEC 62443 zones, conduits, checklist');
+const net = () => ({
+    ...defaultAssembly, tree: [],
+    sbom: [
+        { id: 'r1', type: 'Hardware', hardware: 'Siemens PLC S7-1500', firmware: '', quantity: 1, notes: '', ipAddress: '192.168.193.180', securityZone: 'Machine' },
+        { id: 'r2', type: 'Hardware', hardware: 'Siemens HMI', firmware: '', quantity: 1, notes: '', ipAddress: '192.168.193.181', securityZone: 'Machine' },
+        { id: 'r3', type: 'Hardware', hardware: 'Secomea remote access', firmware: '', quantity: 1, notes: '', ipAddress: '10.0.193.1', securityZone: 'Remote' },
+        { id: 'r4', type: 'Hardware', hardware: 'Customer ERP', firmware: '', quantity: 1, notes: '', ipAddress: '10.0.0.5' },
+    ],
+    networkNodes: [
+        { id: 'n1', sbomId: 'r1', x: 0, y: bandY('1') + 60 }, { id: 'n2', sbomId: 'r2', x: 0, y: bandY('2') + 60 },
+        { id: 'n3', sbomId: 'r3', x: 0, y: bandY('3.5') + 60 }, { id: 'n4', sbomId: 'r4', x: 0, y: bandY('4') + 60 },
+    ],
+    networkEdges: [
+        { id: 'e1', source: 'n1', target: 'n2', protocol: 'PROFINET' },
+        { id: 'e2', source: 'n3', target: 'n1', protocol: 'Modbus TCP' },
+        { id: 'e3', source: 'n4', target: 'n1', protocol: 'OPC UA' },
+    ],
+}) as any;
+test('zones come from the SBOM, conduits from links that cross zones', () => {
+    const a = net();
+    const z = effectiveZones(a);
+    assert.deepEqual(z.map(x => x.name), ['Machine', 'Remote']);
+    const c = deriveConduits(a, z);
+    assert.equal(c.length, 1); assert.equal(c[0].edges.length, 1); assert.deepEqual(c[0].protocols, ['Modbus TCP']);
+});
+test('Purdue band of a node and a first guess from the name', () => {
+    assert.equal(levelOfY(bandY('3.5') + 60), '3.5');
+    assert.equal(guessPurdue({ hardware: 'Secomea SiteManager', type: 'Hardware' } as any), '3.5');
+    assert.equal(guessPurdue({ hardware: 'Siemens inverter G120', type: 'Hardware' } as any), '0');
+    assert.equal(guessPurdue({ hardware: 'Siemens HMI', type: 'Hardware' } as any), '2');
+});
+test('checks: device without zone, conduit without firewall, IT straight to PLC, protocol without authentication', () => {
+    const t = securityChecks(net()).map(f => f.text).join('\n');
+    assert.match(t, /without a zone: Customer ERP/);
+    assert.match(t, /no firewall/);
+    assert.match(t, /must pass the industrial DMZ/);
+    assert.match(t, /Modbus TCP has no authentication/);
+    assert.match(t, /SL-T not set/);
+});
+test('checklist: SL-A is the highest level whose requirements are all met or N/A', () => {
+    const a = net();
+    a.securityZones = [{ id: 'z1', name: 'Machine', color: '#000', slt: [2, 2, 2, 1, 1, 1, 1] }];
+    const sl1fr1 = REQUIREMENTS_62443_3_3.filter(r => r.fr === 1 && r.sl === 1);
+    const sl2fr1 = REQUIREMENTS_62443_3_3.filter(r => r.fr === 1 && r.sl === 2);
+    a.security = { answers: Object.fromEntries([...sl1fr1.map(r => [r.id, { status: 'yes' }]), ...sl2fr1.map((r, i) => [r.id, { status: i ? 'na' : 'yes' }])]) };
+    const r = checklistResult(a);
+    assert.equal(r[0].slt, 2); assert.equal(r[0].sla, 2); assert.equal(r[0].required, sl1fr1.length + sl2fr1.length); assert.equal(r[0].open.length, 0);
+    assert.equal(r[1].sla, 0);
+    assert.equal(REQUIREMENTS_62443_3_3.length, 100);
+});
+test('FDS carries GAMP and the 62443 chapter', () => {
+    const a = { ...net(), gamp: { documentNumber: 'FDS-001', gxpAssessment: 'Direct', systemCategory: 5 } };
+    const html = fdsToHtml(buildFds(a, { library: [], units: [], equipmentModules: [], controlModules: [] } as any));
+    assert.match(html, /FDS-001/); assert.match(html, /GAMP 5 classification/); assert.match(html, /Conduits/); assert.match(html, /62443-3-3/); assert.match(html, /Traceability/);
+});
+
+console.log('approvals, code base import, phase 2');
+test('an approval holds until the block changes again', () => {
+    const cm = { ...createEmptyBlock('CM', 'CM_X'), origin: 'machine' } as any;
+    const a: any = { approvals: { [blockKey(cm)]: { hash: blockHash(cm), by: 'T', date: '2026-12-02', reason: 'customer CR-7' } } };
+    assert.ok(blockApproval(a, cm)); assert.ok(!needsApproval(a, cm));
+    const changed = { ...cm, description: 'other' };
+    assert.ok(!blockApproval(a, changed)); assert.ok(needsApproval(a, changed));
+});
+test('a JSON made elsewhere goes into the code base as Draft blocks', () => {
+    useStore.setState({ workspaceKind: 'codebase', library: [], units: [], equipmentModules: [], controlModules: [], assembly: { ...defaultAssembly, sbom: [], networkNodes: [], networkEdges: [], tree: [] } } as any);
+    const raw = { controlModules: [{ name: 'CM_Pump', level: 'CM', description: 'Pumps', status: 'Released', variables: [{ name: 'Run' }] }], assembly: { sbom: [{ hardware: 'Pump drive', type: 'Hardware' }] } };
+    const r = addProjectToCodebase(normalizeProjectData(raw));
+    assert.equal(r.added, 1); assert.equal(r.hardwareAdded, 1);
+    const cm = useStore.getState().controlModules[0];
+    assert.equal(cm.name, 'CM_Pump'); assert.equal(cm.status, 'Draft'); assert.ok(cm.id);
+});
+test('SL-C of a device from capabilities, a certificate wins', () => {
+    assert.deepEqual(deviceSlc({ sec: { caps: { auth: true, uniqueUsers: true, roles: true, encryption: true, audit: true, backup: true } } } as any), [2, 2, 0, 2, 0, 1, 1]);
+    assert.deepEqual(deviceSlc({ sec: { cert: [3, 3, 3, 3, 3, 3, 3], caps: {} } } as any), [3, 3, 3, 3, 3, 3, 3]);
+});
+test('risk questionnaire proposes an SL-T, raised by the attacker when exposed', () => {
+    const p = proposeSlt({ safety: 4, environment: 1, production: 3, quality: 4, data: 2, remote: true, plant: true, actor: 3 });
+    assert.equal(p.likelihood, 3);
+    assert.equal(p.slt[0], 3);            // 4 x 3 = 12 -> 3
+    assert.equal(p.slt[3], 3);            // data 2 x 3 = 6 -> 2, raised to the attacker 3
+    assert.ok(p.complete);
+    assert.deepEqual(proposeSlt({}).slt, [0, 0, 0, 0, 0, 0, 0]);
+});
+test('gaps: zone capability below its target', () => {
+    const a = net();
+    a.securityZones = [{ id: 'z1', name: 'Machine', color: '#000', slt: [2, 2, 1, 1, 1, 1, 1] }];
+    const g = securityGaps(a).find(x => x.name === 'Machine')!;
+    assert.deepEqual(g.frs, [1, 2, 3, 4, 5, 6, 7]);   // nothing declared: SL-C 0; FR5 0 too, the conduit to Remote has no firewall
+    assert.equal(zoneSlc(a, a.securityZones[0]).unassessed.length, 2);
 });
 
 console.log(`\n${n} tests passed`);

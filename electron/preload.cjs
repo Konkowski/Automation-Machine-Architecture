@@ -15,4 +15,7 @@ contextBridge.exposeInMainWorld('amaIpc', {
         return () => ipcRenderer.removeListener(channel, h);
     },
     username,
+    /** Native, focus-safe replacements for window.confirm / window.alert. */
+    confirm: (message) => ipcRenderer.sendSync('ama:confirm', message),
+    alert: (message) => ipcRenderer.sendSync('ama:alert', message),
 });

@@ -9,7 +9,7 @@ import type {
 } from '../types/machine';
 import type { EntityDB } from './helpers';
 import { findEntityById } from './helpers';
-import { isAdjusted, isMachineOnly } from './deviation';
+import { isAdjusted, isMachineOnly, blockApproval } from './deviation';
 
 export type IssueSeverity = 'error' | 'warning' | 'info';
 
@@ -82,8 +82,9 @@ export function validateProject(assembly: AssemblyProject, db: EntityDB, opts: {
         const cb = opts.codebase;
         if (!cb.commit) add('info', 'Code base', `Code base "${cb.name}" v${cb.version} was linked without a Git commit: commit it in the Release step so the machine points to an exact version.`);
         for (const e of entities) {
-            if (isMachineOnly(e)) add('info', 'Code base', `${e.name} exists only on this machine (not in the code base).`, e);
-            else if (isAdjusted(e)) add('info', 'Code base', `${e.name} was adjusted for this machine: it differs from the code base.`, e);
+            const ok = blockApproval(assembly, e);
+            if (isMachineOnly(e)) add(ok ? 'info' : 'warning', 'Code base', ok ? `${e.name} exists only on this machine: approved by ${ok.by} (${ok.date}).` : `${e.name} exists only on this machine (not in the code base): not approved. Approve it in the block or in Analysis.`, e);
+            else if (isAdjusted(e)) add(ok ? 'info' : 'warning', 'Code base', ok ? `${e.name} differs from the code base: approved by ${ok.by} (${ok.date}).` : `${e.name} differs from the code base on this machine: not approved. Approve it in the block or in Analysis.`, e);
         }
         if (cb.dirty) add('warning', 'Code base', `Code base "${cb.name}" had uncommitted changes when it was linked: the machine may not match any commit.`);
     }

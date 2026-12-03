@@ -26,12 +26,12 @@ export function addProjectToCodebase(p: any): CodebaseImportSummary {
 
     // the code base keeps its reference hardware in the assembly object
     const a = st.assembly;
-    const from = { sbom: p.assembly?.sbom || [], nodes: p.assembly?.networkNodes || [], edges: p.assembly?.networkEdges || [] };
-    const hw = mergeHardware({ sbom: a.sbom || [], nodes: a.networkNodes || [], edges: a.networkEdges || [] }, from);
+    const from = { sbom: p.assembly?.sbom || [], nodes: p.assembly?.networkNodes || [], edges: p.assembly?.networkEdges || [], zones: p.assembly?.securityZones || [] };
+    const hw = mergeHardware({ sbom: a.sbom || [], nodes: a.networkNodes || [], edges: a.networkEdges || [], zones: a.securityZones || [] }, from);
 
     useStore.setState({
         library: lib.list, units: un.list, equipmentModules: em.list, controlModules: cm.list,
-        assembly: { ...a, sbom: hw.set.sbom, networkNodes: hw.set.nodes, networkEdges: hw.set.edges },
+        assembly: { ...a, sbom: hw.set.sbom, networkNodes: hw.set.nodes, networkEdges: hw.set.edges, securityZones: hw.set.zones },
         workspaceLoaded: true,
     });
     const total = (p.library?.length || 0) + (p.units?.length || 0) + (p.equipmentModules?.length || 0) + (p.controlModules?.length || 0);

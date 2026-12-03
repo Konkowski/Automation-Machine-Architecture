@@ -5,12 +5,12 @@
 // starts from it and may differ (customer changes). Merging only ever
 // ADDS what is missing: nothing already there is removed or replaced.
 // ============================================================
-import type { HardwareItem, BomItemType } from '../types/machine';
+import type { HardwareItem, BomItemType, SecurityZone } from '../types/machine';
 import { generateId } from './helpers';
 
-export interface HardwareSet { sbom: HardwareItem[]; nodes: any[]; edges: any[] }
+export interface HardwareSet { sbom: HardwareItem[]; nodes: any[]; edges: any[]; zones?: SecurityZone[] }
 
-export const emptyHardware = (): HardwareSet => ({ sbom: [], nodes: [], edges: [] });
+export const emptyHardware = (): HardwareSet => ({ sbom: [], nodes: [], edges: [], zones: [] });
 
 const norm = (x: unknown) => String(x ?? '').trim().toLowerCase();
 
@@ -64,7 +64,12 @@ export function mergeHardware(into: HardwareSet, from: HardwareSet): { set: Hard
         edges.push({ ...e, id: edgeIds.has(e.id) ? generateId() : e.id, source: s, target: t });
         haveEdge.add(`${s}>${t}`);
     }
-    return { set: { sbom, nodes, edges }, added };
+    // IEC 62443 zones: add the ones missing by name (their target levels come along)
+    const zones = [...(into.zones || [])];
+    for (const z of from.zones || []) {
+        if (!zones.some(x => x.name.trim().toLowerCase() === z.name.trim().toLowerCase())) zones.push({ ...z, id: zones.some(x => x.id === z.id) ? generateId() : z.id });
+    }
+    return { set: { sbom, nodes, edges, zones }, added };
 }
 
 /** Read hardware.json (tolerant: a missing or broken file is just "no hardware"). */
@@ -76,9 +81,14 @@ export function parseHardware(text: string | undefined): HardwareSet {
             ...h, id: h.id || generateId(), type: h.type || 'Hardware', hardware: h.hardware || '', firmware: h.firmware || '',
             quantity: Number.isFinite(h.quantity) ? h.quantity : 1, notes: h.notes || '',
         })) as HardwareItem[];
-        return { sbom, nodes: Array.isArray(j.nodes) ? j.nodes : [], edges: Array.isArray(j.edges) ? j.edges : [] };
+        return { sbom, nodes: Array.isArray(j.nodes) ? j.nodes : [], edges: Array.isArray(j.edges) ? j.edges : [], zones: Array.isArray(j.zones) ? j.zones.filter((z: any) => z && z.id && z.name) : [] };
     } catch { return emptyHardware(); }
 }
 
 /** What the code base keeps of the hardware: everything a machine needs to start from it. */
-export const hardwareFile = (h: HardwareSet) => ({ kind: 'hardware', sbom: h.sbom, nodes: h.nodes, edges: h.edges });
+export const hardwareFile = (h: HardwareSet) => ({ kind: 'hardware', sbom: h.sbom, nodes: h.nodes, edges: h.edges, zones: h.zones || [] });
+
+/** Code base hardware on its way into a machine: each row remembers it came from there and how it looked. */
+export const markFromCodebase = (h: HardwareSet): HardwareSet => ({
+    ...h, sbom: h.sbom.map(r => ({ ...r, fromCodebase: true, codebaseKey: hardwareKey(r) })),
+});

@@ -3,11 +3,12 @@
 // Drag entities from Architecture into a project tree
 // ============================================================
 import React, { useState, useMemo } from 'react';
+import { CommitInput } from '../components/CommitInput';
 import { useNavigate } from 'react-router-dom'; // For "Edit in Architecture"
 import { useDraggable, useDroppable } from '@dnd-kit/core';
 import { useStore } from '../lib/store';
 import { useCommands } from '../lib/commands';
-import { isAssemblable } from '../lib/deviation';
+import { isAssemblable, isAdjusted, isMachineOnly, blockDeviations, blockApproval } from '../lib/deviation';
 import {
     GitBranch, Plus, Trash2, ChevronRight, ChevronDown,
     Box, Cpu, Settings, BookOpen, Pencil, Check, X,
@@ -89,6 +90,12 @@ export const AssemblyPage: React.FC = () => {
     const handleSaveMeta = () => {
         updateAssemblyMeta({ name: metaName, description: metaDesc, secondaryDescription: metaSecDesc });
         setEditingMeta(false);
+    };
+
+    // open the block in the block editor (Adjust blocks / Architecture), on a given tab
+    const openInEditor = (e: BlockBase, tab: string = 'info') => {
+        useStore.setState({ archTab: e.level as any, selectedNodeId: e.id, selectedTab: tab as any, focusItem: null });
+        navigate('/');
     };
 
     const toggleExpand = (id: string) => {
@@ -334,62 +341,38 @@ export const AssemblyPage: React.FC = () => {
                                 ))}
                             </div>
 
-                            {/* Header */}
-                            <div className="card" style={{ marginBottom: 24 }}>
-                                <div className="card-body">
-                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 16 }}>
-                                        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                                            <div style={{
-                                                padding: 10, borderRadius: 8,
-                                                background: `rgba(var(--${selectedEntity.level === 'UN' ? 'un' : selectedEntity.level === 'EM' ? 'em' : 'cm'}-color-rgb), 0.1)`,
-                                                color: `var(--${selectedEntity.level === 'UN' ? 'un' : selectedEntity.level === 'EM' ? 'em' : 'cm'}-color)`
-                                            }}>
-                                                {levelIcon(selectedEntity.level)}
-                                            </div>
-                                            <div>
-                                                <h1 style={{ fontSize: '1.5rem', fontWeight: 700, margin: 0 }}>{selectedEntity.name}</h1>
-                                                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4 }}>
-                                                    <span className={`badge badge-${selectedEntity.level.toLowerCase()}`}>{selectedEntity.level}</span>
-                                                    <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>v{selectedEntity.currentVersion}</span>
-                                                    <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>• {selectedEntity.lastModifiedBy || 'Unknown Author'}</span>
-                                                </div>
-                                            </div>
-                                        </div>
-                                        <button
-                                            className="btn btn-secondary btn-sm"
-                                            title="Rebuilds the child nodes from the EM/CM/FB currently assigned in Architecture (assignments changed after dragging do not propagate on their own)"
-                                            onClick={() => {
-                                                if (confirm('Rebuild the child nodes of this item from the current Architecture assignments? Any manual additions under this node will be replaced.')) {
-                                                    refreshAssemblyNode(selectedAsmNode!.id);
-                                                }
-                                            }}
-                                        >
-                                            <RefreshCw size={14} /> Refresh from Architecture
-                                        </button>
-                                    </div>
-                                    <p style={{ color: 'var(--text-secondary)' }}>{selectedEntity.description || 'No description provided.'}</p>
-                                </div>
-                            </div>
+                            {/* 1 · What it is and what it does */}
+                            <NodeSummary
+                                entity={selectedEntity}
+                                node={selectedAsmNode!}
+                                library={library}
+                                onOpen={(tab) => openInEditor(selectedEntity, tab)}
+                                onRebuild={() => {
+                                    if (confirm('Rebuild the blocks under this one from what it is assigned in its definition? Blocks you added by hand under it are replaced.')) {
+                                        refreshAssemblyNode(selectedAsmNode!.id);
+                                    }
+                                }}
+                            />
 
-                            {/* This instance: name, parameters, copies, component choices */}
+                            {/* 2 · Settings that belong to this use of the block on the machine */}
                             {selectedAsmNode && (
                                 <div className="card" style={{ marginBottom: 24 }}>
-                                    <div className="card-header"><h3>This instance</h3></div>
+                                    <div className="card-header"><h3>On this machine</h3></div>
                                     <div className="card-body">
-                                        <p className="asm-empty-text" style={{ marginTop: 0 }}>
-                                            The block is the reusable type; this is one use of it on the machine (for example head 3 of 6).
-                                            Name and parameters belong to the machine, not to the code base.
+                                        <p className="asm-empty-text" style={{ marginTop: 0, textAlign: 'left' }}>
+                                            A block can be used more than once (six filling heads use one block six times).
+                                            These settings belong to <strong>this use</strong> only: they change neither the block nor the code base.
                                         </p>
                                         <div className="instance-row">
-                                            <label>Instance name
-                                                <input
+                                            <label>Name of this use (shown in the tree and in the FDS)
+                                                <CommitInput
                                                     key={selectedAsmNode.id + '-label'} className="input input-sm"
-                                                    defaultValue={selectedAsmNode.label || ''} placeholder={selectedEntity.name}
-                                                    onBlur={e => updateAssemblyNode(selectedAsmNode.id, { label: e.target.value.trim() || undefined })}
+                                                    value={selectedAsmNode.label} placeholder={`e.g. ${selectedEntity.name} – head 1`}
+                                                    onCommit={v => updateAssemblyNode(selectedAsmNode.id, { label: v.trim() || undefined })}
                                                 />
                                             </label>
                                             <div className="instance-dup">
-                                                <label>Copies
+                                                <label>More of the same
                                                     <input className="input input-sm" type="number" min={1} max={50} value={copies} onChange={e => setCopies(Math.max(1, Number(e.target.value) || 1))} style={{ width: 70 }} />
                                                 </label>
                                                 <button className="btn btn-secondary btn-sm" onClick={() => duplicateAssemblyNode(selectedAsmNode.id, copies)}>
@@ -398,22 +381,24 @@ export const AssemblyPage: React.FC = () => {
                                             </div>
                                         </div>
 
-                                        <h4 className="instance-sub">Parameters</h4>
+                                        <h4 className="instance-sub">Values for this use</h4>
+                                        <p className="asm-hint">Setpoints or settings that differ between uses (e.g. head 3 doses 250 ml). They are listed in the FDS.</p>
                                         {(selectedAsmNode.params || []).map(p => (
                                             <div key={p.id} className="instance-param">
-                                                <input className="input input-sm" defaultValue={p.name} placeholder="Name, e.g. TorqueSetpoint" onBlur={e => updateAssemblyNode(selectedAsmNode.id, { params: (selectedAsmNode.params || []).map(x => x.id === p.id ? { ...x, name: e.target.value } : x) })} />
-                                                <input className="input input-sm" defaultValue={p.value} placeholder="Value" onBlur={e => updateAssemblyNode(selectedAsmNode.id, { params: (selectedAsmNode.params || []).map(x => x.id === p.id ? { ...x, value: e.target.value } : x) })} />
-                                                <input className="input input-sm" style={{ width: 70 }} defaultValue={p.unit || ''} placeholder="Unit" onBlur={e => updateAssemblyNode(selectedAsmNode.id, { params: (selectedAsmNode.params || []).map(x => x.id === p.id ? { ...x, unit: e.target.value } : x) })} />
+                                                <CommitInput className="input input-sm" value={p.name} placeholder="Name, e.g. DoseVolume" onCommit={v => updateAssemblyNode(selectedAsmNode.id, { params: (selectedAsmNode.params || []).map(x => x.id === p.id ? { ...x, name: v } : x) })} />
+                                                <CommitInput className="input input-sm" value={p.value} placeholder="Value" onCommit={v => updateAssemblyNode(selectedAsmNode.id, { params: (selectedAsmNode.params || []).map(x => x.id === p.id ? { ...x, value: v } : x) })} />
+                                                <CommitInput className="input input-sm" style={{ width: 70 }} value={p.unit} placeholder="Unit" onCommit={v => updateAssemblyNode(selectedAsmNode.id, { params: (selectedAsmNode.params || []).map(x => x.id === p.id ? { ...x, unit: v } : x) })} />
                                                 <button className="btn btn-ghost btn-sm" title="Remove" onClick={() => updateAssemblyNode(selectedAsmNode.id, { params: (selectedAsmNode.params || []).filter(x => x.id !== p.id) })}><Trash2 size={12} /></button>
                                             </div>
                                         ))}
                                         <button className="btn btn-secondary btn-sm" onClick={() => updateAssemblyNode(selectedAsmNode.id, { params: [...(selectedAsmNode.params || []), { id: generateId(), name: '', value: '', unit: '' }] })}>
-                                            <Plus size={13} /> Add parameter
+                                            <Plus size={13} /> Add value
                                         </button>
 
                                         {((selectedEntity as any).bom || []).some((p: any) => (p.alternatives || []).length > 0) && (
                                             <>
-                                                <h4 className="instance-sub">Components</h4>
+                                                <h4 className="instance-sub">Components for this use</h4>
+                                                <p className="asm-hint">Where the block allows an alternative part, pick the one this use gets. The SBOM follows.</p>
                                                 {((selectedEntity as any).bom as any[]).filter(p => (p.alternatives || []).length > 0).map(p => (
                                                     <div key={p.id} className="instance-param">
                                                         <span style={{ flex: 1 }}>{p.description || p.code}</span>
@@ -437,33 +422,8 @@ export const AssemblyPage: React.FC = () => {
                                 </div>
                             )}
 
-                            {/* FBs */}
-                            {'assignedFBs' in selectedEntity && (
-                                <div className="card" style={{ marginBottom: 24 }}>
-                                    <div className="card-header">
-                                        <h3>Assigned Function Blocks</h3>
-                                    </div>
-                                    <div className="card-body">
-                                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                                            {((selectedEntity as any).assignedFBs || []).length > 0 ? (
-                                                ((selectedEntity as any).assignedFBs as string[]).map(fbId => {
-                                                    const fb = library.find(f => f.id === fbId);
-                                                    return fb ? (
-                                                        <div key={fbId} className="badge badge-fb" style={{ padding: '6px 10px', display: 'flex', alignItems: 'center', gap: 6 }}>
-                                                            <BookOpen size={12} /> {fb.name}
-                                                        </div>
-                                                    ) : null;
-                                                })
-                                            ) : (
-                                                <div style={{ fontStyle: 'italic', color: 'var(--text-muted)', fontSize: '0.85rem' }}>
-                                                    No FB assigned. Drag library FBs onto this node.
-                                                </div>
-                                            )}
-                                        </div>
-                                    </div>
-                                </div>
-                            )}
-
+                            {/* 3 · Contents (read only here; "Open to edit" changes them) */}
+                            <h3 className="asm-section-title">Contents of the block <span>read only here · use “Open to edit” to change them</span></h3>
                             {/* Details */}
                             <EntityReadonlyView entity={selectedEntity} />
                         </div>
@@ -530,6 +490,7 @@ const DroppableNode: React.FC<{
     isSelected: boolean; isExpanded: boolean;
     onToggle: () => void; onSelect: () => void; onRemove: () => void;
 }> = ({ node, entity, depth, isSelected, isExpanded, onToggle, onSelect, onRemove }) => {
+    useStore(s => s.assembly.approvals);   // re-render the badge when a change is approved
     const { setNodeRef, isOver } = useDroppable({
         id: `node-${node.id}`,
         data: { type: 'asm-node', nodeId: node.id, nodeLevel: node.level }
@@ -563,6 +524,10 @@ const DroppableNode: React.FC<{
             <span className="asm-tree-name">
                 {node.label || entity.name}
                 {node.label && node.label !== entity.name && <span className="asm-tree-type"> {entity.name}</span>}
+                {(isAdjusted(entity) || isMachineOnly(entity)) && (() => {
+                    const ok = blockApproval(useStore.getState().assembly, entity);
+                    return <span className={`badge ${ok ? 'badge-approved' : 'badge-deviation'} asm-tree-dev`} title={ok ? `Approved by ${ok.by} (${ok.date})` : 'Not approved'}>{isMachineOnly(entity) ? 'machine only' : '≠ code base'}{ok ? ' ✓' : ''}</span>;
+                })()}
             </span>
 
             {isSelected && (
@@ -599,6 +564,90 @@ const RootDropZone: React.FC = () => {
         >
             <Plus size={14} />
             <span>Drop Units here</span>
+        </div>
+    );
+};
+
+// ─── Node summary: what the block is, what it does, what it holds ───────
+const LEVEL_NAME: Record<string, string> = { UN: 'Unit', EM: 'Equipment module', CM: 'Control module', FB: 'Function block' };
+const LEVEL_ROLE: Record<string, string> = {
+    UN: 'a whole machine section that runs a process (ISA-88 Unit)',
+    EM: 'a group of devices that carries out one task of the unit (ISA-88 Equipment Module)',
+    CM: 'one device or a small group of devices: a motor, a valve, a sensor (ISA-88 Control Module)',
+    FB: 'a reusable piece of PLC code',
+};
+
+const NodeSummary: React.FC<{
+    entity: BlockBase; node: AssemblyNode; library: BlockBase[];
+    onOpen: (tab?: string) => void; onRebuild: () => void;
+}> = ({ entity, node, library, onOpen, onRebuild }) => {
+    useStore(s => s.assembly.approvals);
+    const devs = blockDeviations(entity);
+    const fbs = ((entity as any).assignedFBs || []).map((id: string) => library.find(f => f.id === id)).filter(Boolean) as BlockBase[];
+    const childCount = (lv: string) => node.children.filter(c => c.level === lv).length;
+    const chips: { label: string; n: number; tab: string }[] = [
+        { label: 'Variables', n: entity.variables.length, tab: 'variables' },
+        { label: 'Alarms', n: entity.alarms.length, tab: 'alarms' },
+        { label: 'I/O', n: entity.io.length, tab: 'io' },
+        { label: 'DFMEA', n: entity.dfmea.length, tab: 'dfmea' },
+        { label: 'Components', n: (entity.bom || []).length, tab: 'bom' },
+        { label: 'Code lines', n: entity.code ? entity.code.split('\n').length : 0, tab: 'code' },
+    ];
+    return (
+        <div className="card node-summary" style={{ marginBottom: 24 }}>
+            <div className="card-body">
+                <div className="node-summary-head">
+                    <div>
+                        <div className="node-summary-kind">
+                            <span className={`badge badge-${entity.level.toLowerCase()}`}>{entity.level}</span>
+                            {LEVEL_NAME[entity.level]} · v{entity.currentVersion}
+                        </div>
+                        <h1>{node.label || entity.name}</h1>
+                        {node.label && node.label !== entity.name && <div className="node-summary-type">uses the block <strong>{entity.name}</strong></div>}
+                    </div>
+                    <div className="node-summary-actions">
+                        <button className="btn btn-primary btn-sm" onClick={() => onOpen('info')} title="Edit the description, code, variables, alarms, I/O, DFMEA and components of this block">
+                            <Pencil size={13} /> Open to edit
+                        </button>
+                        {entity.level !== 'FB' && (
+                            <button className="btn btn-ghost btn-sm" onClick={onRebuild} title="Rebuild the blocks under this one from its definition">
+                                <RefreshCw size={13} /> Rebuild children
+                            </button>
+                        )}
+                    </div>
+                </div>
+
+                <div className="node-summary-status">
+                    {isMachineOnly(entity) ? <span className={`badge ${blockApproval(useStore.getState().assembly, entity) ? 'badge-approved' : 'badge-deviation'}`}>Only on this machine · {blockApproval(useStore.getState().assembly, entity) ? 'approved' : 'not approved'}</span>
+                        : devs.length > 0 ? <span className={`badge ${blockApproval(useStore.getState().assembly, entity) ? 'badge-approved' : 'badge-deviation'}`}>Differs from the code base · {blockApproval(useStore.getState().assembly, entity) ? 'approved' : 'not approved'} ({devs.length})</span>
+                            : entity.origin === 'codebase' ? <span className="badge badge-un">Same as the code base</span> : null}
+                </div>
+
+                <h4 className="instance-sub">What it does</h4>
+                {entity.description?.trim()
+                    ? <p className="node-summary-desc">{entity.description}</p>
+                    : <p className="node-summary-desc empty">No description yet. It is the most important text of the FDS: write what this {LEVEL_NAME[entity.level].toLowerCase()} does and how. <a href="#" onClick={e => { e.preventDefault(); onOpen('info'); }}>Write it</a></p>}
+                <p className="asm-hint">It is {LEVEL_ROLE[entity.level]}.</p>
+
+                {devs.length > 0 && (
+                    <ul className="deviation-list" style={{ marginBottom: 8 }}>
+                        {devs.slice(0, 6).map((d, i) => <li key={i} className={`dev-${d.kind}`}>{d.text}</li>)}
+                        {devs.length > 6 && <li>… and {devs.length - 6} more (Open to edit)</li>}
+                    </ul>
+                )}
+
+                <h4 className="instance-sub">Made of</h4>
+                <div className="node-summary-chips">
+                    {childCount('EM') > 0 && <span className="node-chip">{childCount('EM')} equipment module(s) below</span>}
+                    {childCount('CM') > 0 && <span className="node-chip">{childCount('CM')} control module(s) below</span>}
+                    {fbs.map(fb => <span key={fb.id} className="node-chip fb"><BookOpen size={11} /> {fb.name}</span>)}
+                    {chips.map(c => (
+                        <button key={c.label} className={`node-chip link ${c.n ? '' : 'zero'}`} onClick={() => onOpen(c.tab)} title={`Open ${c.label.toLowerCase()} of this block`}>
+                            <b>{c.n}</b> {c.label}
+                        </button>
+                    ))}
+                </div>
+            </div>
         </div>
     );
 };

@@ -22,7 +22,7 @@ import {
     Search, ChevronRight
 } from 'lucide-react';
 import { createEmptyBlock, findEntityUsages } from '../lib/helpers';
-import { isAdjusted, isMachineOnly } from '../lib/deviation';
+import { isAdjusted, isMachineOnly, blockApproval } from '../lib/deviation';
 
 const LEVEL_TABS: { level: EntityLevel; label: string; icon: React.ReactNode; color: string }[] = [
     { level: 'UN', label: 'Units', icon: <Box size={16} />, color: 'var(--color-un)' },
@@ -33,6 +33,7 @@ const LEVEL_TABS: { level: EntityLevel; label: string; icon: React.ReactNode; co
 
 export const ArchitecturePage: React.FC = () => {
     const archTab = useStore(s => s.archTab);
+    useStore(s => s.assembly.approvals);   // re-render the badges when a change is approved
     const workspaceKind = useStore(s => s.workspaceKind);
     const codebase = useStore(s => s.codebase);
     const setArchTab = useStore(s => s.setArchTab);
@@ -147,7 +148,7 @@ Deleting it will also remove all of these references. This cannot be undone. Con
                 <div className="asm-free-banner">
                     <strong>Adjusting this machine's blocks.</strong>
                     {codebase
-                        ? ` Changes stay on this machine and are marked "adjusted"; the code base "${codebase.name}" is not touched. Blocks that exist only here are marked "machine only".`
+                        ? ` Everything is editable here. What you change differs from the code base "${codebase.name}" and is marked "not approved" (block list, Assembly tree, Analysis, FDS); the code base is not touched. Blocks that exist only here are marked "machine only".`
                         : ' No code base is linked, so these blocks belong to this machine only.'}
                 </div>
             )}
@@ -235,8 +236,8 @@ Deleting it will also remove all of these references. This cannot be undone. Con
                                             </span>
                                             {entity.name}
                                             <span className={statusBadgeClass(entity.status)} title={`Status: ${entity.status || 'Draft'}`} />
-                                            {workspaceKind === 'machine' && codebase && isMachineOnly(entity) && <span className="badge badge-warning" style={{ fontSize: '0.6rem', padding: '1px 5px', marginLeft: 4 }}>machine only</span>}
-                                            {workspaceKind === 'machine' && codebase && isAdjusted(entity) && <span className="badge badge-warning" style={{ fontSize: '0.6rem', padding: '1px 5px', marginLeft: 4 }}>adjusted</span>}
+                                            {workspaceKind === 'machine' && codebase && isMachineOnly(entity) && <span className={`badge ${blockApproval(useStore.getState().assembly, entity) ? 'badge-approved' : 'badge-deviation'}`} title="Not in the code base" style={{ fontSize: '0.6rem', padding: '1px 5px', marginLeft: 4 }}>machine only</span>}
+                                            {workspaceKind === 'machine' && codebase && isAdjusted(entity) && <span className={`badge ${blockApproval(useStore.getState().assembly, entity) ? 'badge-approved' : 'badge-deviation'}`} title="Differs from the code base (green: approved)" style={{ fontSize: '0.6rem', padding: '1px 5px', marginLeft: 4 }}>≠ code base</span>}
                                         </div>
                                         <div className="arch-entity-desc" title={entity.description}>{entity.description || 'No description'}</div>
                                         <div className="arch-entity-meta">
