@@ -12,6 +12,7 @@ import { ReleaseIssues } from './ReleaseIssues';
 import { blockDeviations, blockApproval, blockKey, blockHash } from '../lib/deviation';
 import { approveDeviation, withdrawApproval } from '../lib/approvalActions';
 import { suggestGampCategory } from '../lib/fds';
+import { workspaceUsesGamp } from '../lib/gamp';
 import { suggestFor, rpnBand, needsAttention } from '../lib/dfmeaGuide';
 import Editor from '@monaco-editor/react';
 import { ST_LANGUAGE_ID, stLanguageConfig, stTokensProvider, stTheme } from '../lib/stLanguage';
@@ -101,6 +102,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({ block, isLibrary = f
     const activeUser = useStore(s => s.activeUser);
     const workspaceKind = useStore(s => s.workspaceKind);
     const linkedCodebase = useStore(s => s.codebase);
+    const usesGamp = useStore(workspaceUsesGamp);
     const onMachine = workspaceKind === 'machine';
     const selectNode = useStore(s => s.selectNode);
     const setArchTab = useStore(s => s.setArchTab);
@@ -406,9 +408,13 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({ block, isLibrary = f
                                 <input className="form-input" value={block.hardware || ''} onChange={e => update({ hardware: e.target.value })} placeholder="e.g. PLC Omron, Allen Bradley, ecc..." />
                             </div>
                         )}
+                        <div className="form-group">
+                            <label className="form-label">URS requirements fulfilled (used by the FDS)</label>
+                            <CommitInput className="form-input" value={block.gamp?.urs} placeholder="e.g. URS-4.2, URS-4.3" onCommit={v => update({ gamp: { ...(block.gamp || {}), urs: v } })} />
+                        </div>
                     </div>
-                    {/* GAMP 5 classification (FDS) */}
-                    <div className="gamp-box">
+                    {/* GAMP 5 classification (FDS): only when the machine / code base uses GAMP */}
+                    {usesGamp && <div className="gamp-box">
                         <div className="gamp-head">GAMP 5 <span>used by the FDS · does not count as a change against the code base</span></div>
                         <div className="form-row">
                             <div className="form-group">
@@ -433,15 +439,11 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({ block, isLibrary = f
                         </div>
                         <div className="form-row">
                             <div className="form-group">
-                                <label className="form-label">URS requirements fulfilled</label>
-                                <CommitInput className="form-input" value={block.gamp?.urs} placeholder="e.g. URS-4.2, URS-4.3" onCommit={v => update({ gamp: { ...(block.gamp || {}), urs: v } })} />
-                            </div>
-                            <div className="form-group">
                                 <label className="form-label">GxP data (ALCOA+ / 21 CFR Part 11)</label>
                                 <CommitInput className="form-input" value={block.gamp?.dataIntegrity} placeholder="Records it creates or changes, audit trail, e-signature" onCommit={v => update({ gamp: { ...(block.gamp || {}), dataIntegrity: v } })} />
                             </div>
                         </div>
-                    </div>
+                    </div>}
 
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8 }}>
                         <div className="stat-card">

@@ -6,6 +6,7 @@
 // are dropped instead of crashing pages later. This is also the
 // single place where old file formats get migrated forward.
 // ============================================================
+import { hasMachineGampData, hasBlockGampData } from './gamp';
 import type {
     AssemblyProject, AssemblyNode, BlockBase, EntityLevel,
     FunctionBlock, Unit, EquipmentModule, ControlModule,
@@ -105,6 +106,7 @@ export function emptyAssembly(name = 'No Project', description = 'Empty workspac
         sbom: [],
         networkNodes: [],
         networkEdges: [],
+        gamp: { enabled: false },
     };
 }
 
@@ -149,11 +151,12 @@ export function normalizeProjectData(data: any): NormalizedProject {
     const d = (data && typeof data === 'object') ? data : {};
     // schemaVersion migrations go here, oldest first:
     // if ((d.schemaVersion ?? 0) < 1) { ...mutate d to the v1 shape... }
-    return {
-        library: normalizeEntityList<FunctionBlock>(d.library, 'FB'),
-        units: normalizeEntityList<Unit>(d.units, 'UN'),
-        equipmentModules: normalizeEntityList<EquipmentModule>(d.equipmentModules, 'EM'),
-        controlModules: normalizeEntityList<ControlModule>(d.controlModules, 'CM'),
-        assembly: normalizeAssembly(d.assembly),
-    };
+    const lists = normalizeEntityListsOnly(d);
+    const assembly = normalizeAssembly(d.assembly);
+    // files from before the GAMP switch: on if GAMP data was filled in (machine or blocks), so no document loses a chapter
+    if (typeof assembly.gamp?.enabled !== 'boolean') {
+        const blocks = [...lists.library, ...lists.units, ...lists.equipmentModules, ...lists.controlModules];
+        assembly.gamp = { ...(assembly.gamp || {}), enabled: hasMachineGampData(assembly) || hasBlockGampData(blocks) };
+    }
+    return { ...lists, assembly };
 }

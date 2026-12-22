@@ -15,6 +15,7 @@
 // ============================================================
 import type { AssemblyNode, AssemblyProject, BlockBase, CodebaseInfo, HardwareItem } from '../types/machine';
 import type { EntityDB } from './helpers';
+import { machineUsesGamp } from './gamp';
 import { blockDeviations, isAdjusted, isMachineOnly, sbomDeviations, blockApproval, sbomApproval } from './deviation';
 import { effectiveZones, networkDevices, deriveConduits, securityChecks, systemTarget, checklistResult, hasVector, rank, zoneSlc, conduitSlc, securityGaps, deviceSlc, deviceAssessed, COUNTERMEASURE } from './security';
 import { FR_NAMES, REQUIREMENTS_62443_3_3, MACHINERY_REGULATION_CYBER } from './iec62443Catalog';
@@ -61,6 +62,13 @@ export function buildFds(assembly: AssemblyProject, db: EntityDB, opt: FdsOption
     const differs = (e: BlockBase) => isMachineOnly(e) || isAdjusted(e);
     const flagOf = (e: BlockBase) => (!differs(e) || blockApproval(assembly, e) ? undefined : isMachineOnly(e) ? 'only on this machine' : 'differs from the code base');
 
+    // chapters: without GAMP the GAMP chapters go away and the numbers close up
+    const gampOn = machineUsesGamp(assembly);
+    const hasUrs = (nodes: AssemblyNode[]): boolean => nodes.some(n => !!byId.get(n.refId)?.gamp?.urs?.trim() || hasUrs(n.children));
+    const chapters = ['about', ...(gampOn ? ['gamp'] : []), 'overview', 'functions', 'alarms', 'hardware', 'network',
+        ...(gampOn ? ['data'] : []), ...(gampOn || hasUrs(assembly.tree) ? ['trace'] : []), 'changes', 'open'];
+    const ch = (id: string) => String(chapters.indexOf(id) + 1);
+
     // numbering of the blocks in machine order; the first use of a block carries its full description
     const described = new Map<string, string>();   // block id -> section number where it is described
     const sections: { node: AssemblyNode; e: BlockBase; num: string; depth: number }[] = [];
@@ -75,7 +83,7 @@ export function buildFds(assembly: AssemblyProject, db: EntityDB, opt: FdsOption
             number(n.children, num, depth + 1);
         }
     };
-    number(assembly.tree, '4', 0);
+    number(assembly.tree, ch('functions'), 0);
 
     // blocks used (tree + assigned FBs)
     const usedIds = new Set<string>();
@@ -101,9 +109,9 @@ export function buildFds(assembly: AssemblyProject, db: EntityDB, opt: FdsOption
         ['Code base', opt.codebase ? `${opt.codebase.name} v${opt.codebase.version}${opt.codebase.commit ? ` (commit ${String(opt.codebase.commit).slice(0, 10)})` : ''}` : 'none linked'],
         ['Document date', date.toISOString().slice(0, 10)],
         ...(opt.author ? [['Prepared by', opt.author] as [string, string]] : []),
-        ['Status', nDev > 0 ? `Draft — ${nDev} machine-specific change(s) not approved (chapter 10)` : 'Draft'],
+        ['Status', nDev > 0 ? `Draft — ${nDev} machine-specific change(s) not approved (chapter ${ch('changes')})` : 'Draft'],
     ] });
-    // document control (GAMP 5 / GxP): approvals with signature lines, revision history
+    // document control: approvals with signature lines, revision history
     const approvals = g.approvals?.length ? g.approvals : [{ role: 'Prepared by', name: opt.author || '' }, { role: 'Reviewed by', name: '' }, { role: 'Approved by (customer)', name: '' }];
     out.push({ t: 'p', cls: 'muted', text: 'Approval' });
     out.push({ t: 'table', cls: 'sign', head: ['Role', 'Name', 'Signature', 'Date'], rows: approvals.map(a => [a.role, a.name || '', '', a.date || '']) });
@@ -115,8 +123,8 @@ export function buildFds(assembly: AssemblyProject, db: EntityDB, opt: FdsOption
     if (assembly.secondaryDescription) out.push({ t: 'p', cls: 'muted', text: assembly.secondaryDescription });
     out.push({ t: 'pagebreak' });
 
-    // ── 1. Introduction ──
-    out.push({ t: 'h', level: 2, num: '1', text: 'About this document', id: 'sec-1' });
+    // ── Introduction ──
+    out.push({ t: 'h', level: 2, num: ch('about'), text: 'About this document', id: 'sec-about' });
     out.push({ t: 'p', text: `This document describes what the ${assembly.name} does and how its automation is organised. It is the reference for the operating and maintenance manuals, for commissioning and for the customer. It is generated from the machine project; the PLC code is built from the same data.` });
     out.push({ t: 'p', text: 'The machine is divided according to ISA-88 into parts that each carry one responsibility:' });
     out.push({ t: 'table', head: ['Level', 'What it is'], rows: [
@@ -125,30 +133,32 @@ export function buildFds(assembly: AssemblyProject, db: EntityDB, opt: FdsOption
         ['Control module (CM)', 'A single device or a small group of devices with one function: a motor, a valve, a sensor.'],
         ['Function block (FB)', 'Reusable PLC software used inside the modules, e.g. the drive control.'],
     ] });
-    out.push({ t: 'p', text: 'Chapter 4 follows the machine from the top down. For each part it states first what it does, then what it controls, measures and processes, its GAMP classification and its risk analysis (DFMEA, highlighted). Each process (unit, equipment module) also summarises the risks of the modules under it. The alarms and the field signals of the whole machine are listed together in chapter 5, the components in chapter 6.' });
+    out.push({ t: 'p', text: `Chapter ${ch('functions')} follows the machine from the top down. For each part it states first what it does, then what it controls, measures and processes, ${gampOn ? 'its GAMP classification ' : ''}and its risk analysis (DFMEA, highlighted). Each process (unit, equipment module) also summarises the risks of the modules under it. The alarms and the field signals of the whole machine are listed together in chapter ${ch('alarms')}, the components in chapter ${ch('hardware')}.` });
     if (nDev > 0) {
-        out.push({ t: 'note', kind: 'deviation', title: `Parts marked ${NOT_APPROVED} were changed for this machine and differ from the approved code base. They are listed in chapter 10 and need approval before this document is released.` });
+        out.push({ t: 'note', kind: 'deviation', title: `Parts marked ${NOT_APPROVED} were changed for this machine and differ from the approved code base. They are listed in chapter ${ch('changes')} and need approval before this document is released.` });
     }
-    out.push({ t: 'h', level: 3, num: '1.1', text: 'References' });
+    out.push({ t: 'h', level: 3, num: `${ch('about')}.1`, text: 'References' });
     out.push({ t: 'table', head: ['Reference', 'Title'], rows: [
         ...(g.ursReference ? [[g.ursReference, 'User Requirements Specification (customer)']] : []),
-        ['ISPE GAMP 5, 2nd ed.', 'A Risk-Based Approach to Compliant GxP Computerized Systems'],
-        ['21 CFR Part 11 / EU GMP Annex 11', 'Electronic records and signatures; computerised systems'],
+        ...(gampOn ? [['ISPE GAMP 5, 2nd ed.', 'A Risk-Based Approach to Compliant GxP Computerized Systems'],
+        ['21 CFR Part 11 / EU GMP Annex 11', 'Electronic records and signatures; computerised systems']] : []),
         ['ANSI/ISA-88', 'Batch control: models and terminology'],
         ['IEC 62443-3-2 / 62443-3-3', 'Security risk assessment; system security requirements and security levels'],
         ['Regulation (EU) 2023/1230', 'Machinery Regulation'],
         ['Regulation (EU) 2024/2847', 'Cyber Resilience Act'],
     ] });
-    out.push({ t: 'h', level: 3, num: '1.2', text: 'Abbreviations' });
+    out.push({ t: 'h', level: 3, num: `${ch('about')}.2`, text: 'Abbreviations' });
     out.push({ t: 'table', head: ['Term', 'Meaning'], rows: [
-        ['FDS', 'Functional Design Specification'], ['URS', 'User Requirements Specification'], ['GxP', 'Good practice regulations (GMP, GLP, GDP…)'],
-        ['ALCOA+', 'Attributable, Legible, Contemporaneous, Original, Accurate + Complete, Consistent, Enduring, Available'],
+        ['FDS', 'Functional Design Specification'], ['URS', 'User Requirements Specification'],
+        ...(gampOn ? [['GxP', 'Good practice regulations (GMP, GLP, GDP…)'],
+        ['ALCOA+', 'Attributable, Legible, Contemporaneous, Original, Accurate + Complete, Consistent, Enduring, Available']] : []),
         ['SL-T / SL-A', 'Target / achieved security level (IEC 62443), one value per foundational requirement FR1–FR7'],
         ['FAT / SAT', 'Factory / Site Acceptance Test'], ['DFMEA', 'Design Failure Mode and Effects Analysis'],
     ] });
 
-    // ── 2. GAMP 5 ──
-    out.push({ t: 'h', level: 2, num: '2', text: 'GAMP 5 classification and GxP assessment', id: 'sec-2' });
+    // ── GAMP 5 (only when the machine needs it) ──
+    if (gampOn) {
+    out.push({ t: 'h', level: 2, num: ch('gamp'), text: 'GAMP 5 classification and GxP assessment', id: 'sec-gamp' });
     out.push({ t: 'kv', rows: [
         ['Intended use', g.intendedUse || '—'],
         ['GxP impact of the system', g.gxpAssessment ? `${g.gxpAssessment}${g.gxpAssessment === 'Direct' ? ' impact: the system affects product quality, patient safety or GxP data' : g.gxpAssessment === 'Indirect' ? ' impact' : ''}` : 'not assessed'],
@@ -167,11 +177,14 @@ export function buildFds(assembly: AssemblyProject, db: EntityDB, opt: FdsOption
         out.push({ t: 'table', head: ['Item', 'Version', 'Manufacturer'], rows: firmware.map(r => [r.hardware, r.firmware || '—', r.manufacturer || '—']) });
     }
 
-    // ── 2. Machine overview ──
-    out.push({ t: 'h', level: 2, num: '3', text: 'Machine overview', id: 'sec-3' });
+    }
+
+    // ── Machine overview ──
+    out.push({ t: 'h', level: 2, num: ch('overview'), text: 'Machine overview', id: 'sec-overview' });
     out.push({ t: 'p', text: assembly.description || 'No machine description entered yet (Assembly → edit the machine name and description).', cls: assembly.description ? undefined : 'missing' });
-    out.push({ t: 'h', level: 3, num: '3.1', text: 'Structure' });
-    out.push({ t: 'p', cls: 'muted', text: 'The numbers are the sections of chapter 4 where each part is described.' });
+    if (!gampOn && g.intendedUse?.trim()) out.push({ t: 'kv', rows: [['Intended use', g.intendedUse]] });
+    out.push({ t: 'h', level: 3, num: `${ch('overview')}.1`, text: 'Structure' });
+    out.push({ t: 'p', cls: 'muted', text: `The numbers are the sections of chapter ${ch('functions')} where each part is described.` });
     out.push({ t: 'tree', lines: sections.map(s => ({
         depth: s.depth,
         text: `${s.num}  ${s.node.label || s.e.name}  —  ${LEVEL_NAME[s.e.level]}${s.e.description ? `: ${firstSentence(s.e.description)}` : ''}`,
@@ -179,7 +192,7 @@ export function buildFds(assembly: AssemblyProject, db: EntityDB, opt: FdsOption
     })) });
     const units = sections.filter(s => s.e.level === 'UN').length, ems = sections.filter(s => s.e.level === 'EM').length, cms = sections.filter(s => s.e.level === 'CM').length;
     const io = sections.reduce((n, s) => n + (s.e.io || []).length, 0), al = sections.reduce((n, s) => n + (s.e.alarms || []).length, 0);
-    out.push({ t: 'h', level: 3, num: '3.2', text: 'Key figures' });
+    out.push({ t: 'h', level: 3, num: `${ch('overview')}.2`, text: 'Key figures' });
     out.push({ t: 'kv', rows: [
         ['Units / equipment modules / control modules', `${units} / ${ems} / ${cms}`],
         ['Physical I/O signals', String(io)],
@@ -187,9 +200,9 @@ export function buildFds(assembly: AssemblyProject, db: EntityDB, opt: FdsOption
         ['Hardware and software items (SBOM)', String((assembly.sbom || []).length)],
     ] });
 
-    // ── 3. Functional description ──
+    // ── Functional description ──
     out.push({ t: 'pagebreak' });
-    out.push({ t: 'h', level: 2, num: '4', text: 'Functional description', id: 'sec-4' });
+    out.push({ t: 'h', level: 2, num: ch('functions'), text: 'Functional description', id: 'sec-functions' });
     for (const s of sections) {
         const { e, node, num } = s;
         const title = node.label && node.label !== e.name ? `${node.label} (${e.name})` : e.name;
@@ -218,11 +231,11 @@ export function buildFds(assembly: AssemblyProject, db: EntityDB, opt: FdsOption
         if (outs.length) role.push(['Controls (outputs)', outs.join('; ')]);
         if (ins.length) role.push(['Measures / monitors (inputs)', ins.join('; ')]);
         if (fbs.length) role.push(['Processes with', fbs.map(f => `${f.name}${f.description ? ` (${firstSentence(f.description)})` : ''}${flagOf(f) ? ` [${NOT_APPROVED}]` : ''}`).join('; ')]);
-        if ((e.alarms || []).length || (e.io || []).length) role.push(['Alarms / signals', `${(e.alarms || []).length} alarm(s), ${(e.io || []).length} I/O signal(s) — listed in chapter 5`]);
-        role.push(['GAMP category', e.gamp?.category ? GAMP_CATEGORY[e.gamp.category] : `${GAMP_CATEGORY[suggestGampCategory(e)]} (suggested)`]);
-        role.push(['GxP impact', e.gamp?.gxp || 'not assessed']);
+        if ((e.alarms || []).length || (e.io || []).length) role.push(['Alarms / signals', `${(e.alarms || []).length} alarm(s), ${(e.io || []).length} I/O signal(s) — listed in chapter ${ch('alarms')}`]);
+        if (gampOn) role.push(['GAMP category', e.gamp?.category ? GAMP_CATEGORY[e.gamp.category] : `${GAMP_CATEGORY[suggestGampCategory(e)]} (suggested)`]);
+        if (gampOn) role.push(['GxP impact', e.gamp?.gxp || 'not assessed']);
         if (e.gamp?.urs) role.push(['Fulfils URS', e.gamp.urs]);
-        if (e.gamp?.dataIntegrity) role.push(['GxP data', e.gamp.dataIntegrity]);
+        if (gampOn && e.gamp?.dataIntegrity) role.push(['GxP data', e.gamp.dataIntegrity]);
         out.push({ t: 'kv', rows: role });
 
         if (differs(e)) {
@@ -266,10 +279,10 @@ export function buildFds(assembly: AssemblyProject, db: EntityDB, opt: FdsOption
     }
     if (sections.length === 0) out.push({ t: 'p', cls: 'missing', text: 'No blocks are assembled on this machine yet.' });
 
-    // ── 4. Alarm list ──
+    // ── Alarm list ──
     out.push({ t: 'pagebreak' });
-    out.push({ t: 'h', level: 2, num: '5', text: 'Alarms, messages and signals', id: 'sec-5' });
-    out.push({ t: 'h', level: 3, num: '5.1', text: 'Alarms and messages' });
+    out.push({ t: 'h', level: 2, num: ch('alarms'), text: 'Alarms, messages and signals', id: 'sec-alarms' });
+    out.push({ t: 'h', level: 3, num: `${ch('alarms')}.1`, text: 'Alarms and messages' });
     out.push({ t: 'p', text: 'All alarms of the machine in one list, for the troubleshooting chapter of the manual.' });
     const alarmRows: string[][] = [];
     for (const e of used) for (const a of e.alarms || []) alarmRows.push([a.alarmId, a.message, a.level, reaction(a.action), e.name, a.possibleCauses || '—', a.possibleSolutions || '—']);
@@ -277,14 +290,14 @@ export function buildFds(assembly: AssemblyProject, db: EntityDB, opt: FdsOption
     else out.push({ t: 'p', cls: 'muted', text: 'No alarms defined.' });
     const missingHelp = alarmRows.filter(r => r[5] === '—' || r[6] === '—').length;
     if (missingHelp) out.push({ t: 'p', cls: 'missing', text: `${missingHelp} alarm(s) have no possible causes or no remedy: the manual cannot tell the operator what to do.` });
-    out.push({ t: 'h', level: 3, num: '5.2', text: 'Field signals (I/O)' });
+    out.push({ t: 'h', level: 3, num: `${ch('alarms')}.2`, text: 'Field signals (I/O)' });
     const ioRows: string[][] = [];
     for (const sec of sections) for (const x of sec.e.io || []) ioRows.push([sec.num, sec.node.label || sec.e.name, x.signalId, x.signalType, x.description || '—', x.address || '—']);
     if (ioRows.length) out.push({ t: 'table', head: ['Section', 'Part', 'Signal', 'Type', 'Meaning', 'Address'], rows: ioRows });
     else out.push({ t: 'p', cls: 'muted', text: 'No I/O signals defined.' });
 
-    // ── 5. Hardware ──
-    out.push({ t: 'h', level: 2, num: '6', text: 'Hardware and software', id: 'sec-6' });
+    // ── Hardware ──
+    out.push({ t: 'h', level: 2, num: ch('hardware'), text: 'Hardware and software', id: 'sec-hardware' });
     const sbom = assembly.sbom || [];
     if (sbom.length) {
         out.push({ t: 'table', head: ['Item', 'Type', 'Code', 'Manufacturer', 'Qty', 'Version', 'Used in'], rows: sbom.map((r: HardwareItem) => [
@@ -293,14 +306,14 @@ export function buildFds(assembly: AssemblyProject, db: EntityDB, opt: FdsOption
         ]) });
     } else out.push({ t: 'p', cls: 'muted', text: 'No hardware listed.' });
 
-    // ── 7. Network and cybersecurity (IEC 62443) ──
-    out.push({ t: 'h', level: 2, num: '7', text: 'Network and cybersecurity (IEC 62443)', id: 'sec-7' });
+    // ── Network and cybersecurity (IEC 62443) ──
+    out.push({ t: 'h', level: 2, num: ch('network'), text: 'Network and cybersecurity (IEC 62443)', id: 'sec-network' });
     const zones = effectiveZones(assembly);
     const devs = networkDevices(assembly, zones);
     const conduits = deriveConduits(assembly, zones, devs);
     const vec = (v?: number[]) => (hasVector(v) ? `(${v!.join(', ')})` : 'not set');
     out.push({ t: 'p', text: 'The machine network is divided into zones (devices with the same security needs) joined by conduits, as IEC 62443-3-2 describes. Each zone and conduit has a target security level (SL-T) per foundational requirement, written as (FR1, FR2, FR3, FR4, FR5, FR6, FR7). The Purdue level of each device shows where it sits between the process (L0) and the enterprise (L5).' });
-    out.push({ t: 'h', level: 3, num: '7.1', text: 'Zones' });
+    out.push({ t: 'h', level: 3, num: `${ch('network')}.1`, text: 'Zones' });
     if (zones.length) {
         out.push({ t: 'table', head: ['Zone', 'Devices', 'Purdue', 'SL-T', 'SL-C', 'Basis'], rows: zones.map(z => {
             const ms = devs.filter(d => d.zone?.id === z.id);
@@ -308,12 +321,12 @@ export function buildFds(assembly: AssemblyProject, db: EntityDB, opt: FdsOption
             return [z.name, rows.map(r => r.hardware).join(', ') || '—', [...new Set(ms.map(d => 'L' + d.level))].sort().reverse().join(', ') || '—', vec(z.slt), `(${zoneSlc(assembly, z, devs, conduits).slc.join(', ')})`, [z.sltReason, z.sltBy && `${z.sltBy} ${z.sltDate || ''}`].filter(Boolean).join(' — ') || '—'];
         }) });
     } else out.push({ t: 'p', cls: 'missing', text: 'No zones defined (Assembly → Topology).' });
-    out.push({ t: 'h', level: 3, num: '7.2', text: 'Conduits' });
+    out.push({ t: 'h', level: 3, num: `${ch('network')}.2`, text: 'Conduits' });
     if (conduits.length) out.push({ t: 'table', head: ['Conduit', 'Links / protocols', 'Firewall', 'Encrypted', 'SL-T', 'SL-C', 'Basis'], rows: conduits.map(c => [
         `${c.a.name} ↔ ${c.b.name}`, `${c.edges.length}: ${c.protocols.join(', ')}`, c.allFirewalled ? 'yes' : 'not on every link', c.allEncrypted ? 'yes' : 'not on every link', vec(c.slt), `(${conduitSlc(c).join(', ')})`, c.sltReason || '—',
     ]) });
     else out.push({ t: 'p', cls: 'muted', text: 'No link joins two different zones.' });
-    out.push({ t: 'h', level: 3, num: '7.3', text: 'Devices on the network' });
+    out.push({ t: 'h', level: 3, num: `${ch('network')}.3`, text: 'Devices on the network' });
     const netDevices = sbom.filter(r => (r.ipAddress || '').trim());
     const lvlOf = new Map(devs.map(d => [d.row.id, d.level]));
     if (netDevices.length) out.push({ t: 'table', head: ['Device', 'IP address', 'Zone', 'Purdue', 'VLAN', 'Version'], rows: netDevices
@@ -332,14 +345,14 @@ export function buildFds(assembly: AssemblyProject, db: EntityDB, opt: FdsOption
         out.push({ t: 'table', head: ['Device', 'Basis', 'SL-C'], rows: netDevices.map(r => [r.hardware, r.sec?.cert && hasVector(r.sec.cert) ? '62443-4-2 certificate' : deviceAssessed(r) ? `declared capabilities${r.sec?.preset ? ' (from a preset, to verify)' : ''}` : 'not assessed', `(${deviceSlc(r).join(', ')})`]) });
     }
     const gaps = securityGaps(assembly).filter(g => g.frs.length);
-    out.push({ t: 'h', level: 3, num: '7.4', text: 'Target against capability' });
+    out.push({ t: 'h', level: 3, num: `${ch('network')}.4`, text: 'Target against capability' });
     if (gaps.length) out.push({ t: 'table', head: ['Zone / conduit', 'SL-T', 'SL-C', 'Countermeasures needed'], rows: gaps.map(g => [g.name, `(${g.slt.join(', ')})`, `(${g.slc.join(', ')})`, g.frs.map(f => `FR${f}: ${COUNTERMEASURE[f - 1]}`).join('\n')]) });
     else out.push({ t: 'p', text: securityGaps(assembly).length ? 'The capability of every zone and conduit meets its target.' : 'No targets set yet.' });
     const findings = securityChecks(assembly).filter(f => f.level !== 'info');
-    out.push({ t: 'h', level: 3, num: '7.5', text: 'Open security findings' });
+    out.push({ t: 'h', level: 3, num: `${ch('network')}.5`, text: 'Open security findings' });
     if (findings.length) out.push({ t: 'list', items: findings.map(f => `${f.level === 'error' ? 'ERROR' : 'Warning'}: ${f.text}${f.ref ? ` (${f.ref})` : ''}`) });
     else out.push({ t: 'p', text: 'No open findings in the zone, conduit and Purdue checks.' });
-    out.push({ t: 'h', level: 3, num: '7.6', text: 'System requirements (IEC 62443-3-3)' });
+    out.push({ t: 'h', level: 3, num: `${ch('network')}.6`, text: 'System requirements (IEC 62443-3-3)' });
     const res = checklistResult(assembly);
     const answers = assembly.security?.answers || {};
     out.push({ t: 'table', head: ['FR', 'Foundational requirement', 'SL-T', 'SL-A', 'Required met'], rows: res.map(r => [`FR${r.fr}`, FR_NAMES[r.fr], String(r.slt), String(r.sla), `${r.done} / ${r.required}`]) });
@@ -348,11 +361,12 @@ export function buildFds(assembly: AssemblyProject, db: EntityDB, opt: FdsOption
     const answered = REQUIREMENTS_62443_3_3.filter(r => r.sl <= target[r.fr - 1] || answers[r.id]);
     if (answered.length) out.push({ t: 'table', head: ['Requirement', 'SL', 'Met', 'How / evidence'], rows: answered.map(r => [`${r.id} ${r.title}`, String(r.sl), answers[r.id] ? ANSWER[answers[r.id].status] : 'not assessed', answers[r.id]?.note || '—']) });
     const mr = assembly.security?.machinery || {};
-    out.push({ t: 'h', level: 3, num: '7.7', text: 'Machinery Regulation (EU) 2023/1230 — protection against corruption' });
+    out.push({ t: 'h', level: 3, num: `${ch('network')}.7`, text: 'Machinery Regulation (EU) 2023/1230 — protection against corruption' });
     out.push({ t: 'table', head: ['Requirement', 'Met', 'Notes'], rows: MACHINERY_REGULATION_CYBER.map(m => [`${m.title}: ${m.requirement}`, mr[m.id] ? ANSWER[mr[m.id].status] : 'not assessed', mr[m.id]?.note || '—']) });
 
-    // ── 8. Data integrity ──
-    out.push({ t: 'h', level: 2, num: '8', text: 'Data integrity (ALCOA+, 21 CFR Part 11, EU GMP Annex 11)', id: 'sec-8' });
+    // ── Data integrity (GAMP only) ──
+    if (gampOn) {
+    out.push({ t: 'h', level: 2, num: ch('data'), text: 'Data integrity (ALCOA+, 21 CFR Part 11, EU GMP Annex 11)', id: 'sec-data' });
     const gxpData = used.filter(e => e.gamp?.dataIntegrity?.trim());
     out.push({ t: 'p', text: 'GxP records the machine creates or changes, and the controls that keep them attributable, complete and protected.' });
     if (gxpData.length) out.push({ t: 'table', head: ['Part', 'GxP data and controls'], rows: gxpData.map(e => [e.name, e.gamp!.dataIntegrity!]) });
@@ -361,18 +375,22 @@ export function buildFds(assembly: AssemblyProject, db: EntityDB, opt: FdsOption
     out.push({ t: 'p', cls: 'muted', text: 'Controls shared with IEC 62443 (users, authorisation, audit trail, time stamps):' });
     out.push({ t: 'table', head: ['Control', 'Status', 'How'], rows: diReqs.map(r => [`${r.id} ${r.title}`, answers[r.id] ? ANSWER[answers[r.id].status] : 'not assessed', answers[r.id]?.note || '—']) });
 
-    // ── 9. Traceability ──
-    out.push({ t: 'h', level: 2, num: '9', text: 'Traceability: URS → FDS', id: 'sec-9' });
+    }
+
+    // ── Traceability (GAMP, or when the blocks name URS requirements) ──
+    if (chapters.includes('trace')) {
+    out.push({ t: 'h', level: 2, num: ch('trace'), text: 'Traceability: URS → FDS', id: 'sec-trace' });
     const trace = new Map<string, string[]>();
     for (const sec of sections) for (const id of (sec.e.gamp?.urs || '').split(/[,;]+/).map(x => x.trim()).filter(Boolean)) {
         const where = `${sec.num} ${sec.node.label || sec.e.name}`;
         trace.set(id, [...new Set([...(trace.get(id) || []), where])]);
     }
     if (trace.size) out.push({ t: 'table', head: ['URS requirement', 'FDS section(s)'], rows: [...trace].sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true })).map(([k, v]) => [k, v.join('; ')]) });
-    else out.push({ t: 'p', cls: 'missing', text: 'No URS requirement is linked to the blocks yet (block → Info → GAMP 5 → URS requirements fulfilled).' });
+    else out.push({ t: 'p', cls: 'missing', text: 'No URS requirement is linked to the blocks yet (block → Info → URS requirements fulfilled).' });
+    }
 
-    // ── 10. Differences from the code base ──
-    out.push({ t: 'h', level: 2, num: '10', text: 'Machine-specific changes', id: 'sec-10' });
+    // ── Differences from the code base ──
+    out.push({ t: 'h', level: 2, num: ch('changes'), text: 'Machine-specific changes', id: 'sec-changes' });
     if (devBlocks.length + devSbom.length === 0) {
         out.push({ t: 'p', text: opt.codebase ? `The machine uses the code base ${opt.codebase.name} v${opt.codebase.version} without changes.` : 'No code base is linked: every block belongs to this machine.' });
     } else {
@@ -387,16 +405,16 @@ export function buildFds(assembly: AssemblyProject, db: EntityDB, opt: FdsOption
         if (devSbom.length) out.push({ t: 'table', head: ['Hardware / software change', 'Approval'], rows: devSbom.map(d => { const ap = sbomApproval(assembly, d); return [d.text, ap ? `${ap.by}, ${ap.date}: ${ap.reason}` : `[${NOT_APPROVED}]`]; }) });
     }
 
-    // ── 11. Open points ──
+    // ── Open points ──
     const missingDesc = used.filter(e => !e.description?.trim());
-    const noGxp = used.filter(e => !e.gamp?.gxp);
+    const noGxp = gampOn ? used.filter(e => !e.gamp?.gxp) : [];
     if (missingDesc.length || missingHelp || noGxp.length || findings.length) {
-        out.push({ t: 'h', level: 2, num: '11', text: 'Open points', id: 'sec-11' });
+        out.push({ t: 'h', level: 2, num: ch('open'), text: 'Open points', id: 'sec-open' });
         const items = [
             ...missingDesc.map(e => `${e.name}: no description`),
             ...(missingHelp ? [`${missingHelp} alarm(s) without causes or remedy`] : []),
             ...(noGxp.length ? [`${noGxp.length} part(s) without GxP impact assessment`] : []),
-            ...(findings.length ? [`${findings.length} open security finding(s) (section 7.5)`] : []),
+            ...(findings.length ? [`${findings.length} open security finding(s) (section ${ch('network')}.5)`] : []),
         ];
         out.push({ t: 'list', items });
     }

@@ -19,6 +19,7 @@
 import type { BlockBase, CodebaseInfo, EntityLevel, FunctionBlock, Unit, EquipmentModule, ControlModule } from '../types/machine';
 import { safeFileName } from './helpers';
 import { normalizeEntityListsOnly } from './normalize';
+import { hasBlockGampData } from './gamp';
 import { emptyHardware, hardwareFile, parseHardware, type HardwareSet } from './hardware';
 
 export const CODEBASE_FORMAT = 1;
@@ -70,6 +71,7 @@ export function buildCodebaseFiles(info: CodebaseInfo, lists: EntityLists, hardw
     files['codebase.json'] = stableStringify({
         kind: 'codebase', format: CODEBASE_FORMAT,
         name: info.name, version: info.version, description: info.description,
+        gamp: !!info.gamp,
     });
     // reference hardware: SBOM + network topology, the starting point of a machine
     files['hardware.json'] = stableStringify(hardwareFile(hardware));
@@ -111,13 +113,16 @@ export function parseCodebaseFiles(files: Record<string, string>): ParsedCodebas
         try { raw[target[dir]].push(JSON.parse(text)); recognized++; } catch { errors.push(`${rel} is not valid JSON.`); }
     }
     for (const k of Object.keys(raw)) raw[k].sort((a, b) => String(a?.name).localeCompare(String(b?.name)));
+    const lists = normalizeEntityListsOnly(raw) as EntityLists;
     return {
         info: {
             name: String(meta.name || 'Code base'),
             version: String(meta.version || '1.0.0'),
             description: String(meta.description || ''),
+            // before the GAMP switch: on if the blocks already carry GAMP data
+            gamp: typeof meta.gamp === 'boolean' ? meta.gamp : hasBlockGampData([...lists.library, ...lists.units, ...lists.equipmentModules, ...lists.controlModules]),
         },
-        lists: normalizeEntityListsOnly(raw) as EntityLists,
+        lists,
         hardware: parseHardware(files['hardware.json']),
         errors,
         recognized,

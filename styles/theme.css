@@ -4030,6 +4030,11 @@ a.dash-kpi { text-decoration: none; color: inherit; cursor: pointer; }
 .sec-purdue { margin-top: 14px; font-size: 0.8rem; }
 .sec-purdue summary { cursor: pointer; color: var(--text-secondary); margin-bottom: 6px; }
 
+/* ─── GAMP yes / no ──────────────────────────────────────── */
+.gamp-switch-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; font-size: 0.9rem; }
+.gamp-switch-hint { margin: 6px 0 0; font-size: 0.78rem; color: var(--text-muted); }
+.gamp-switch-state { margin: 8px 0 0; font-size: 0.82rem; color: var(--text-secondary); }
+
 /* ─── GAMP box in the block editor ───────────────────────── */
 .gamp-box { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
 .gamp-head { font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--sky); }

@@ -7,6 +7,8 @@
 // ============================================================
 import { CommitInput } from '../components/CommitInput';
 import type { MachineGamp } from '../types/machine';
+import { GampSwitch } from '../components/GampSwitch';
+import { machineUsesGamp, hasMachineGampData, hasBlockGampData } from '../lib/gamp';
 import React, { useMemo, useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Link2, FolderOpen, Download, Check, Circle, ArrowRight, RefreshCw } from 'lucide-react';
@@ -96,8 +98,9 @@ export const ProjectPage: React.FC = () => {
                 </div>
             </section>
 
-            {/* GAMP 5: document control and classification of the system (FDS) */}
-            <GampCard />
+            {/* FDS document control (every machine) and the GAMP 5 assessment (only if the machine needs it) */}
+            <FdsCard />
+            <GampCard hasBlockData={hasBlockGampData(all)} />
 
             <section className="project-card">
                 <h2>Code base</h2>
@@ -155,7 +158,7 @@ export const ProjectPage: React.FC = () => {
 };
 
 
-// ─── GAMP 5 data of the machine ───────────────────────────────
+// ─── FDS document control and GAMP 5 data of the machine ──────
 const GAMP_CAT: Record<number, string> = {
     1: '1 – Infrastructure software',
     3: '3 – Non-configured product',
@@ -163,35 +166,60 @@ const GAMP_CAT: Record<number, string> = {
     5: '5 – Custom application',
 };
 
-const GampCard: React.FC = () => {
+const setGamp = (u: Partial<MachineGamp>) => useStore.getState().updateAssemblyMeta({ gamp: { ...(useStore.getState().assembly.gamp || {}), ...u } });
+
+const GampCard: React.FC<{ hasBlockData: boolean }> = ({ hasBlockData }) => {
+    const assembly = useStore(s => s.assembly);
+    const gamp = assembly.gamp || {};
+    const on = machineUsesGamp(assembly);
+    return (
+        <section className="project-card">
+            <h2>GAMP 5 / GxP</h2>
+            <GampSwitch
+                question="Does this machine need GAMP 5?"
+                value={on}
+                onChange={enabled => setGamp({ enabled })}
+                whenOn="GAMP is ON. The FDS has the GAMP classification and data integrity chapters, and each block has the GAMP fields (Info tab)."
+                whenOff="GAMP is OFF. The GAMP fields are hidden and the FDS has no GAMP chapters."
+                hasData={hasMachineGampData(assembly) || hasBlockData}
+            />
+            {on && (
+                <div className="project-form" style={{ marginTop: 14, gridTemplateColumns: '1fr 1fr' }}>
+                    <label>GxP impact of the system
+                        <select className="input" value={gamp.gxpAssessment || ''} onChange={e => setGamp({ gxpAssessment: (e.target.value || undefined) as any })}>
+                            <option value="">not assessed</option>
+                            <option value="Direct">Direct impact (GxP)</option>
+                            <option value="Indirect">Indirect impact</option>
+                            <option value="None">No impact</option>
+                        </select>
+                    </label>
+                    <label>GAMP category of the system
+                        <select className="input" value={gamp.systemCategory || ''} onChange={e => setGamp({ systemCategory: (Number(e.target.value) || undefined) as any })}>
+                            <option value="">not set (usually 5 for a machine application)</option>
+                            {[1, 3, 4, 5].map(c => <option key={c} value={c}>{GAMP_CAT[c]}</option>)}
+                        </select>
+                    </label>
+                    <label className="wide">Risk-based approach<CommitInput className="input" value={gamp.riskApproach} placeholder="e.g. Functional risk assessment per GAMP 5 (DFMEA of the blocks); critical functions tested at FAT and SAT" onCommit={v => setGamp({ riskApproach: v })} /></label>
+                </div>
+            )}
+        </section>
+    );
+};
+
+const FdsCard: React.FC = () => {
     const gamp = useStore(s => s.assembly.gamp) || {};
-    const set = (u: Partial<MachineGamp>) => useStore.getState().updateAssemblyMeta({ gamp: { ...(useStore.getState().assembly.gamp || {}), ...u } } as any);
+    const set = setGamp;
     const approvals = gamp.approvals?.length ? gamp.approvals : [{ role: 'Prepared by', name: '' }, { role: 'Reviewed by', name: '' }, { role: 'Approved by (customer)', name: '' }];
     const revisions = gamp.revisions || [];
     return (
         <section className="project-card">
-            <h2>GAMP 5 · FDS document</h2>
-            <p className="project-lead" style={{ marginTop: 0 }}>Used by the Functional Design Specification: document control, the GxP assessment and the GAMP category of the system. The category of each block is set in the block (Info tab).</p>
+            <h2>FDS document</h2>
+            <p className="project-lead" style={{ marginTop: 0 }}>Printed on the first pages of the Functional Design Specification.</p>
             <div className="project-form">
                 <label>Document number<CommitInput className="input" value={gamp.documentNumber} placeholder="e.g. FDS-TP200-001" onCommit={v => set({ documentNumber: v })} /></label>
                 <label>Customer<CommitInput className="input" value={gamp.customer} onCommit={v => set({ customer: v })} /></label>
                 <label>URS reference<CommitInput className="input" value={gamp.ursReference} placeholder="Customer URS number and revision" onCommit={v => set({ ursReference: v })} /></label>
-                <label>GxP impact of the system
-                    <select className="input" value={gamp.gxpAssessment || ''} onChange={e => set({ gxpAssessment: (e.target.value || undefined) as any })}>
-                        <option value="">not assessed</option>
-                        <option value="Direct">Direct impact (GxP)</option>
-                        <option value="Indirect">Indirect impact</option>
-                        <option value="None">No impact</option>
-                    </select>
-                </label>
-                <label>GAMP category of the system
-                    <select className="input" value={gamp.systemCategory || ''} onChange={e => set({ systemCategory: (Number(e.target.value) || undefined) as any })}>
-                        <option value="">not set (usually 5 for a machine application)</option>
-                        {[1, 3, 4, 5].map(c => <option key={c} value={c}>{GAMP_CAT[c]}</option>)}
-                    </select>
-                </label>
                 <label className="wide">Intended use<CommitInput className="input" value={gamp.intendedUse} placeholder="What the machine is used for in the customer process" onCommit={v => set({ intendedUse: v })} /></label>
-                <label className="wide">Risk-based approach<CommitInput className="input" value={gamp.riskApproach} placeholder="e.g. Functional risk assessment per GAMP 5 (DFMEA of the blocks); critical functions tested at FAT and SAT" onCommit={v => set({ riskApproach: v })} /></label>
             </div>
 
             <h4 className="instance-sub">Approvals</h4>

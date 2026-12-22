@@ -255,6 +255,8 @@ export interface CodebaseInfo {
   commit?: string;
   /** Machine projects: the code base folder had uncommitted changes when linked. */
   dirty?: boolean;
+  /** Code base: show the GAMP 5 / GxP fields in the blocks. */
+  gamp?: boolean;
 }
 
 // --- Assembly Project (reference tree) ---
@@ -379,6 +381,8 @@ export interface DocRevision { rev: string; date: string; author: string; descri
 
 /** Per machine: document control and the GAMP assessment of the system. */
 export interface MachineGamp {
+  /** Does this machine need GAMP 5 / GxP? No = the GAMP fields and FDS chapters are hidden, the data is kept. */
+  enabled?: boolean;
   documentNumber?: string;
   customer?: string;
   ursReference?: string;

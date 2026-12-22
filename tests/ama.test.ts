@@ -366,6 +366,53 @@ test('FDS carries GAMP and the 62443 chapter', () => {
     assert.match(html, /FDS-001/); assert.match(html, /GAMP 5 classification/); assert.match(html, /Conduits/); assert.match(html, /62443-3-3/); assert.match(html, /Traceability/);
 });
 
+console.log('GAMP switch');
+const gampDb = () => {
+    const cm = { ...createEmptyBlock('CM', 'CM_G'), id: 'g1', description: 'Doses.', gamp: { category: 5, gxp: 'Direct', urs: 'URS-4.2', dataIntegrity: 'Batch record' } } as any;
+    return { db: { ...empty, controlModules: [cm] } as any, tree: [{ id: 'n', refId: 'g1', level: 'CM', children: [] }] as any };
+};
+const chaptersOf = (doc: any) => doc.blocks.filter((b: any) => b.t === 'h' && b.level === 2).map((b: any) => b.num);
+test('GAMP off: no GAMP anywhere in the FDS, chapters stay in sequence, document control and URS stay', () => {
+    const { db, tree } = gampDb();
+    const a: any = { ...defaultAssembly, tree, gamp: { enabled: false, documentNumber: 'FDS-9', intendedUse: 'Filling', gxpAssessment: 'Direct', systemCategory: 5 } };
+    const doc = buildFds(a, db);
+    const html = fdsToHtml(doc);
+    assert.doesNotMatch(html, /GAMP|GxP|ALCOA|Part 11|Annex 11/);
+    assert.match(html, /FDS-9/); assert.match(html, /Intended use/); assert.match(html, /URS-4\.2/);
+    const nums = chaptersOf(doc);
+    assert.deepEqual(nums, nums.map((_: any, i: number) => String(i + 1)));
+    assert.match(html, /Chapter 3 follows the machine/);
+});
+test('GAMP on: the chapters and numbers are the ones of before the switch', () => {
+    const { db, tree } = gampDb();
+    const doc = buildFds({ ...defaultAssembly, tree, gamp: { enabled: true } } as any, db);
+    const html = fdsToHtml(doc);
+    assert.deepEqual(chaptersOf(doc).slice(0, 10), ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10']);
+    assert.match(html, /GAMP 5 classification/); assert.match(html, /Batch record/); assert.match(html, /Chapter 4 follows the machine/);
+});
+test('GAMP off, no URS linked: no traceability chapter', () => {
+    const doc = buildFds({ ...defaultAssembly, tree: [], gamp: { enabled: false } } as any, empty);
+    assert.doesNotMatch(fdsToHtml(doc), /Traceability/);
+});
+test('files from before the switch: on only if GAMP data was filled in; an answer is never changed', () => {
+    const { db } = gampDb();
+    const load = (gamp: any, lists: any = empty) => normalizeProjectData({ ...lists, assembly: { ...defaultAssembly, gamp } }).assembly.gamp!;
+    assert.equal(load(undefined).enabled, false);
+    assert.equal(load({ documentNumber: 'D1' }).enabled, false);
+    assert.equal(load({ gxpAssessment: 'None' }).enabled, true);
+    assert.equal(load(undefined, db).enabled, true);
+    const off = load({ enabled: false, gxpAssessment: 'Direct' }, db);
+    assert.equal(off.enabled, false); assert.equal(off.gxpAssessment, 'Direct');
+});
+test('the code base keeps its answer in codebase.json', () => {
+    const { db } = gampDb();
+    const info: any = { name: 'CB', version: '1.0.0', description: '', path: '' };
+    for (const gamp of [true, false]) assert.equal(parseCodebaseFiles(buildCodebaseFiles({ ...info, gamp }, db).files).info.gamp, gamp);
+    const files = buildCodebaseFiles(info, db).files;
+    const { gamp: _g, ...meta } = JSON.parse(files['codebase.json']);
+    assert.equal(parseCodebaseFiles({ ...files, 'codebase.json': JSON.stringify(meta) }).info.gamp, true);
+});
+
 console.log('approvals, code base import, phase 2');
 test('an approval holds until the block changes again', () => {
     const cm = { ...createEmptyBlock('CM', 'CM_X'), origin: 'machine' } as any;

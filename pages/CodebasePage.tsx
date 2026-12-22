@@ -5,11 +5,14 @@
 import React, { useMemo, useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { FolderOpen, Save, Check, Circle, ArrowRight } from 'lucide-react';
+import type { CodebaseInfo } from '../types/machine';
 import { useStore } from '../lib/store';
 import { runCommandWhenReady } from '../lib/commands';
 import { statusCounts } from '../lib/codebase';
+import { hasBlockGampData } from '../lib/gamp';
+import { GampSwitch } from '../components/GampSwitch';
 
-const BLANK = { name: 'New Code Base', version: '1.0.0', description: '', path: '' };
+const BLANK: CodebaseInfo = { name: 'New Code Base', version: '1.0.0', description: '', path: '' };
 
 export const CodebasePage: React.FC = () => {
     const navigate = useNavigate();
@@ -97,6 +100,18 @@ export const CodebasePage: React.FC = () => {
                         {' · '}{counts.Released} Released · {counts['In Review']} In Review · {counts.Draft} Draft
                     </span>
                 </div>
+            </section>
+
+            <section className="project-card">
+                <h2>GAMP 5 / GxP</h2>
+                <GampSwitch
+                    question="Are the blocks of this code base used on machines that need GAMP 5?"
+                    value={!!info.gamp}
+                    onChange={on => setCodebase({ ...info, gamp: on })}
+                    whenOn="GAMP is ON. Each block has the GAMP fields: software category, GxP impact and GxP data."
+                    whenOff="GAMP is OFF. The GAMP fields are hidden in the blocks. Each machine has its own answer, in its Machine page."
+                    hasData={hasBlockGampData([...units, ...ems, ...cms, ...library])}
+                />
             </section>
 
             <section className="project-card">

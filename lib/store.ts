@@ -23,6 +23,7 @@ import {
 import { generateId, createEmptyBlock } from './helpers';
 import { bumpVersion, META_KEYS } from './releaseCheck';
 import { isAssemblable, contentHash, snapshotOf } from './deviation';
+import { hasBlockGampData } from './gamp';
 import { normalizeProjectData, normalizeEntityListsOnly, emptyAssembly } from './normalize';
 
 type TabId = 'info' | 'variables' | 'alarms' | 'io' | 'dfmea' | 'code' | 'revisions' | 'devtimes' | 'bom';
@@ -101,7 +102,7 @@ interface AMAState {
     updateAssemblyNode: (asmNodeId: string, patch: Partial<Pick<AssemblyNode, 'label' | 'params' | 'componentChoice'>>) => void;
     /** Adds `count` copies of a node (with its subtree) right after it, named "<name> 2", "<name> 3"... */
     duplicateAssemblyNode: (asmNodeId: string, count: number) => void;
-    updateAssemblyMeta: (updates: Partial<Pick<AssemblyProject, 'name' | 'description' | 'secondaryDescription' | 'version'>>) => void;
+    updateAssemblyMeta: (updates: Partial<Pick<AssemblyProject, 'name' | 'description' | 'secondaryDescription' | 'version' | 'gamp'>>) => void;
     updateAssemblySBOM: (sbom: HardwareItem[]) => void;
     /** Machine-specific change of a derived SBOM row; null returns it to the code base values. */
     overrideSbomRow: (rowId: string, overrides: HardwareOverrides | null) => void;
@@ -566,10 +567,15 @@ export const useStore = create<AMAState>((set, get) => {
     // Everything that enters from a file / autosave passes through
     // normalizeProjectData: shapes guaranteed, no demo data injected.
     loadProject: (data) => {
+        const project = normalizeProjectData(data);
+        const codebase: CodebaseInfo | null = data?.codebase && typeof data.codebase === 'object' ? data.codebase : null;
         set({
-            ...normalizeProjectData(data),
+            ...project,
             workspaceKind: data?.kind === 'codebase' ? 'codebase' : 'machine',
-            codebase: data?.codebase && typeof data.codebase === 'object' ? data.codebase : null,
+            // saved before the GAMP switch: on if the blocks already carry GAMP data
+            codebase: codebase && data?.kind === 'codebase' && typeof codebase.gamp !== 'boolean'
+                ? { ...codebase, gamp: hasBlockGampData([...project.library, ...project.units, ...project.equipmentModules, ...project.controlModules]) }
+                : codebase,
             selectedNodeId: null,
             selectedTab: 'info',
             workspaceLoaded: true,
