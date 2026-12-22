@@ -101,7 +101,7 @@ interface AMAState {
     updateAssemblyNode: (asmNodeId: string, patch: Partial<Pick<AssemblyNode, 'label' | 'params' | 'componentChoice'>>) => void;
     /** Adds `count` copies of a node (with its subtree) right after it, named "<name> 2", "<name> 3"... */
     duplicateAssemblyNode: (asmNodeId: string, count: number) => void;
-    updateAssemblyMeta: (updates: Partial<Pick<AssemblyProject, 'name' | 'description' | 'secondaryDescription' | 'version'>>) => void;
+    updateAssemblyMeta: (updates: Partial<Pick<AssemblyProject, 'name' | 'description' | 'secondaryDescription' | 'version' | 'maker'>>) => void;
     updateAssemblySBOM: (sbom: HardwareItem[]) => void;
     /** Machine-specific change of a derived SBOM row; null returns it to the code base values. */
     overrideSbomRow: (rowId: string, overrides: HardwareOverrides | null) => void;

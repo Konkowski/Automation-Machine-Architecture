@@ -45,7 +45,14 @@ export interface HardwareItem {
   codebaseKey?: string;
   /** IEC 62443 capabilities of the device (SL-C). */
   sec?: DeviceSecurity;
+  /** CPE 2.3 or package URL of its firmware / software: how vulnerability scanners recognise it. */
+  softwareId?: string;
+  /** Left out of the CRA SBOM: no firmware or software inside (motor, sensor), or not delivered (service laptop, customer network). */
+  notInSbom?: boolean;
 }
+
+/** Who makes the machine (creator of the CRA SBOM). */
+export interface MachineMaker { name?: string; email?: string; url?: string }
 
 export interface HardwareOverrides {
   quantity?: number;
@@ -293,6 +300,8 @@ export interface AssemblyProject {
   security?: SecurityAssessment;
   /** GAMP 5 document data of the machine (FDS). */
   gamp?: MachineGamp;
+  /** Manufacturer of the machine, written in the CRA SBOM. */
+  maker?: MachineMaker;
   /** Machine deviations from the code base that were approved: key → approval. */
   approvals?: Record<string, DeviationApproval>;
 }

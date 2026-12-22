@@ -9,6 +9,8 @@ import { HardDrive, Plus, Trash2, Pencil, Check, Link2, RotateCcw, Download } fr
 import { useStore } from '../lib/store';
 import { newSbomItem } from '../lib/hardware';
 import { CommitInput } from './CommitInput';
+import { CraSbomPanel } from './CraSbomPanel';
+import { idKind } from '../lib/craSbom';
 import { effectiveZones } from '../lib/security';
 import { hardwareFromCodebase } from '../lib/codebaseActions';
 import type { BomItemType, HardwareItem } from '../types/machine';
@@ -56,6 +58,7 @@ export const SbomEditor: React.FC<{ machine: boolean }> = ({ machine }) => {
                             The standard hardware and software of this code base. A machine can start from it (<em>From code base</em>) and then change it for a customer. Import it from a PLC project (TIA Portal or Studio 5000) or add it by hand; save the code base to keep it.
                         </>)}
                     </p>
+                    {machine && <CraSbomPanel />}
                     {(!assembly.sbom || assembly.sbom.length === 0) ? (
                         <div className="empty-state-sm">{machine ? 'No components. Fill in the entity bills of materials in Architecture and assemble the machine, or add items manually.' : 'No hardware yet. Import a TIA Portal or Studio 5000 project (ribbon) or add items here.'}</div>
                     ) : (<>
@@ -84,7 +87,7 @@ export const SbomEditor: React.FC<{ machine: boolean }> = ({ machine }) => {
                                     };
                                     const editing = editingSbomId === item.id;
                                     // On a row derived from the code base, edits are machine-specific overrides
-                                    const setField = (field: 'supplierCode' | 'hardware' | 'quantity', value: string | number) => {
+                                    const setField = (field: 'supplierCode' | 'hardware' | 'manufacturer' | 'quantity', value: string | number) => {
                                         if (derived) {
                                             const row = (useStore.getState().assembly.sbom || []).find(i => i.id === item.id);
                                             useStore.getState().overrideSbomRow(item.id, { ...(row?.overrides || {}), [field]: value });
@@ -115,13 +118,21 @@ export const SbomEditor: React.FC<{ machine: boolean }> = ({ machine }) => {
                                             </td>
                                             <td>
                                                 {editing ? (
-                                                    <CommitInput data-first className="input input-sm" value={item.hardware} placeholder="Name / model" onCommit={v => setField('hardware', v)} />
+                                                    <div style={{ display: 'grid', gap: 4 }}>
+                                                        <CommitInput data-first className="input input-sm" value={item.hardware} placeholder="Name / model" onCommit={v => setField('hardware', v)} />
+                                                        <CommitInput className="input input-sm" value={item.manufacturer} placeholder="Manufacturer" onCommit={v => setField('manufacturer', v.trim())} />
+                                                        <label className="cra-delivered" title="Untick it when the part has no firmware or software inside (motor, sensor, valve) or is not delivered with the machine (service laptop, customer network)">
+                                                            <input type="checkbox" checked={!item.notInSbom} onChange={e => patch({ notInSbom: e.target.checked ? undefined : true })} />
+                                                            Goes in the CRA SBOM
+                                                        </label>
+                                                    </div>
                                                 ) : (
                                                     <div style={{ lineHeight: 1.3 }}>
                                                         <div>
                                                             {derived && <Link2 size={11} style={{ verticalAlign: -1, marginRight: 5, color: 'var(--sky)' }} />}
                                                             {item.hardware || '-'}
                                                             {changed && <span className="badge badge-warning" style={{ marginLeft: 6, fontSize: '0.62rem', padding: '1px 5px' }} title="Different from the code base on purpose (customer change)">machine change</span>}
+                                                            {item.notInSbom && <span className="badge" style={{ marginLeft: 6, fontSize: '0.62rem', padding: '1px 5px' }} title="No firmware or software inside, or not delivered with the machine">not in the CRA SBOM</span>}
                                                         </div>
                                                         <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
                                                             {[item.manufacturer, derived ? item.sourceEntity : null].filter(Boolean).join(' · ')}
@@ -136,8 +147,16 @@ export const SbomEditor: React.FC<{ machine: boolean }> = ({ machine }) => {
                                             </td>
                                             <td>
                                                 {editing ? (
-                                                    <CommitInput className="input input-sm" value={item.firmware} placeholder="e.g. v7.001" onCommit={v => patch({ firmware: v })} />
-                                                ) : (item.firmware || '-')}
+                                                    <div style={{ display: 'grid', gap: 4 }}>
+                                                        <CommitInput className="input input-sm" value={item.firmware} placeholder="e.g. v7.001" onCommit={v => patch({ firmware: v })} />
+                                                        <CommitInput className="input input-sm mono" value={item.softwareId} placeholder="CPE or purl" title="How vulnerability scanners recognise this firmware or software. Example: cpe:2.3:o:vendor:product_firmware:*:*:*:*:*:*:*:*" onCommit={v => patch({ softwareId: v.trim() || undefined })} />
+                                                    </div>
+                                                ) : (
+                                                    <div style={{ lineHeight: 1.3 }}>
+                                                        <div>{item.firmware || '-'}</div>
+                                                        {item.softwareId && <div style={{ fontSize: '0.7rem', color: idKind(item.softwareId) === 'invalid' ? 'var(--red)' : 'var(--text-muted)' }} title={item.softwareId}>{idKind(item.softwareId) === 'invalid' ? 'invalid CPE / purl' : idKind(item.softwareId).toUpperCase()}</div>}
+                                                    </div>
+                                                )}
                                             </td>
                                             <td style={{ textAlign: 'center' }}>
                                                 {editing ? (
