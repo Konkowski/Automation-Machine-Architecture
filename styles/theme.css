@@ -1898,7 +1898,7 @@ tbody tr:last-child td {
 .asm-page {
   display: flex;
   flex-direction: column;
-  height: calc(100vh - 48px);
+  height: calc(100% + 48px); /* fills the page: 48px are the negative margins */
   margin: -24px;
 }
 
@@ -4040,12 +4040,109 @@ a.dash-kpi { text-decoration: none; color: inherit; cursor: pointer; }
 .deviation-approved svg { color: var(--green); }
 .badge-approved { background: rgba(34, 197, 94, 0.12); color: var(--green); border: 1px solid rgba(34, 197, 94, 0.4); }
 .dash-dev-item.approved { border-left-color: var(--green); }
+/* ─── Security page: steps, yes / no answers, Purdue ─────── */
+.sec-page h1 { font-size: 1.35rem; }
+.t-green { color: #34d399; } .t-red { color: #ff7a96; } .t-orange { color: var(--orange); font-size: 0.8rem; }
+.sec-link { background: none; border: none; padding: 2px 0; color: var(--sky); font: inherit; font-size: 0.82rem; cursor: pointer; text-align: left; }
+.sec-link:hover { text-decoration: underline; }
+.sec-page button:focus-visible, .sec-page summary:focus-visible, .sec-page select:focus-visible { outline: 2px solid var(--sky); outline-offset: 2px; }
+
+.verdict { display: flex; align-items: center; gap: 16px; padding: 14px 18px; margin-bottom: 16px; border: 2px solid; border-radius: 10px; }
+.verdict-q { font-size: 0.85rem; color: var(--text-secondary); }
+.verdict-a { font-size: 1.6rem; font-weight: 800; line-height: 1.15; color: var(--text); }
+.verdict-why { display: flex; flex-direction: column; align-items: flex-start; margin-left: 24px; padding-left: 24px; border-left: 1px solid var(--border-light); font-size: 0.82rem; }
+.verdict > svg { flex-shrink: 0; }
+.verdict-yes { border-color: #10b981; } .verdict-yes > svg { color: #34d399; }
+.verdict-no { border-color: var(--red); } .verdict-no > svg { color: var(--red); }
+.verdict-unknown { border-color: var(--orange); } .verdict-unknown > svg { color: var(--orange); }
+
+.sec-steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 6px; margin-top: 18px; }
+.sec-steps button { display: flex; gap: 9px; align-items: center; padding: 9px 10px; border: 1px solid var(--border-light); border-radius: 8px; background: var(--bg-alt); color: var(--text); font: inherit; font-size: 0.8rem; text-align: left; cursor: pointer; }
+.sec-steps button:hover { border-color: var(--text-muted); }
+.sec-steps button.on { border-color: var(--sky); background: rgba(45, 212, 191, 0.12); }
+.sec-steps small { display: block; color: var(--text-secondary); font-size: 0.7rem; }
+.sec-step-n { flex: 0 0 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; background: var(--border-light); }
+.s-ok .sec-step-n { background: #0f766e; color: #fff; } .s-bad .sec-step-n { background: #be1e45; color: #fff; }
+
+.sec-what { font-size: 0.92rem; line-height: 1.5; color: var(--text); max-width: 900px; margin: 0 0 16px; }
+.sec-empty { padding: 24px; text-align: center; color: var(--text-secondary); font-size: 0.9rem; }
+.sec-empty p { margin-bottom: 10px; }
+.sec-nav { display: flex; justify-content: space-between; margin-top: 20px; padding-top: 14px; border-top: 1px solid var(--border); }
+
+.fold { border: 1px solid var(--border-light); border-radius: 8px; margin-bottom: 8px; }
+.fold-head { width: 100%; display: flex; align-items: center; gap: 10px; padding: 11px 14px; background: none; border: none; color: var(--text); font: inherit; font-size: 0.92rem; font-weight: 600; text-align: left; cursor: pointer; }
+.fold-head:hover { background: rgba(255, 255, 255, 0.03); }
+.fold-arrow { color: var(--text-secondary); }
+.fold-title { flex: 1; min-width: 0; }
+.fold-title small { display: block; color: var(--text-secondary); font-size: 0.75rem; font-weight: 400; margin-top: 2px; }
+.fold-body { padding: 4px 14px 14px; border-top: 1px solid var(--border); }
+.pill { flex-shrink: 0; padding: 3px 10px; border-radius: 99px; font-size: 0.73rem; font-weight: 700; white-space: nowrap; }
+.pill-ok { background: rgba(16, 185, 129, 0.18); color: #6ee7b7; } .pill-bad { background: rgba(236, 64, 103, 0.2); color: #ff9db2; } .pill-todo { background: rgba(245, 147, 61, 0.16); color: #ffb877; }
+.sub-block { margin-top: 14px; }
+.sub-title { font-size: 0.86rem; font-weight: 700; color: var(--text); margin-bottom: 6px; display: block; }
+
+.q-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 8px 10px; border-left: 3px solid var(--border-light); margin: 4px 0; background: rgba(255, 255, 255, 0.015); }
+.q-row.q-yes, .q-row.q-na { border-left-color: #10b981; } .q-row.q-no { border-left-color: var(--red); } .q-row.q-check { border-left-color: var(--orange); }
+.q-text { font-size: 0.9rem; line-height: 1.4; color: var(--text); }
+.q-text small { display: block; font-size: 0.74rem; color: var(--text-secondary); }
+.q-row > select { width: auto; flex-shrink: 0; }
+.yn { display: inline-flex; flex-shrink: 0; gap: 4px; }
+.yn button { min-width: 48px; padding: 6px 11px; border: 1px solid #55606b; border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; font-size: 0.82rem; font-weight: 600; cursor: pointer; }
+.yn button:hover:not(:disabled) { border-color: var(--text); } .yn button:disabled { opacity: 0.4; cursor: default; }
+.yn .yn-yes.on { background: #0f766e; border-color: #14b8a6; color: #fff; } .yn .yn-no.on { background: #be1e45; border-color: #ec4067; color: #fff; }
+.yn .yn-check.on { background: #9a4a0c; border-color: #f5933d; color: #fff; } .yn .yn-na.on, .yn-neutral button.on, .yn.yn-neutral .yn-yes.on, .yn.yn-neutral .yn-no.on, .yn-filter button.on { background: #475569; border-color: #94a3b8; color: #fff; }
+.yn .yn-clear { min-width: 0; border-color: transparent; background: none; color: var(--text-secondary); font-weight: 400; padding: 6px 4px; }
+
+.sl-pick { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
+.sl-pick button { min-width: 116px; padding: 8px 12px; border: 1px solid #55606b; border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; cursor: pointer; text-align: left; }
+.sl-pick button:hover { border-color: var(--text); } .sl-pick button.on { background: #0f766e; border-color: #14b8a6; }
+.sl-pick b { display: block; font-size: 0.86rem; } .sl-pick span { font-size: 0.75rem; }
+.sl-table { border-collapse: collapse; margin: 6px 0; font-size: 0.82rem; }
+.sl-table th { text-align: left; font-size: 0.72rem; color: var(--text-secondary); font-weight: 600; padding: 4px 18px 4px 0; }
+.sl-table td { padding: 5px 18px 5px 0; border-top: 1px solid var(--border); }
+.sl-table td small { display: block; font-size: 0.7rem; color: var(--text-secondary); } .sl-table td small.t-orange { color: var(--orange); }
+.sl-table select { width: auto; } .sl-table select.sl-below { border-color: var(--orange); }
+
+.req { padding: 12px 0 12px; border-top: 1px solid var(--border-light); } .req:first-child { border-top: none; }
+.req-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; font-size: 0.8rem; color: var(--text-secondary); margin-bottom: 4px; }
+.req-head b { color: var(--text); } .req-head .pill { margin-left: auto; }
+.req .input { margin-top: 4px; } .req .needs-why { border-color: var(--orange); }
+.req details, .sec-risk details { margin-top: 6px; font-size: 0.8rem; color: var(--text-secondary); } .req details p { white-space: pre-wrap; margin: 6px 0; }
+.sec-page summary { cursor: pointer; }
+.sec-tools { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 14px 0; }
+.sec-tools .btn-primary { margin-left: auto; }
+
+.finding { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 14px; border: 1px solid var(--border); border-left: 4px solid; border-radius: 6px; margin-bottom: 6px; font-size: 0.86rem; }
+.finding .btn { flex-shrink: 0; } .finding-do { margin-top: 4px; color: var(--text-secondary); } .finding-do b { color: var(--text); }
+.sec-group { display: flex; align-items: center; gap: 6px; font-size: 0.9rem; margin: 0 0 8px; }
+
+.purdue-side { margin: 16px 0 6px; font-weight: 700; font-size: 0.9rem; } .purdue-side small { margin-left: 10px; font-weight: 400; color: var(--text-secondary); font-size: 0.76rem; }
+.purdue-level { display: grid; grid-template-columns: 240px 1fr; gap: 14px; align-items: center; border: 1px solid var(--border); border-left: 5px solid; border-radius: 6px; padding: 8px 12px; margin-bottom: 5px; }
+.purdue-name { display: flex; align-items: center; gap: 12px; font-size: 0.86rem; font-weight: 600; } .purdue-name b { font-size: 1.5rem; min-width: 40px; text-align: center; }
+.purdue-name small { display: block; font-weight: 400; font-size: 0.72rem; color: var(--text-secondary); }
+.purdue-pick { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; padding: 6px 10px 10px; font-size: 0.8rem; }
+
+.sec-risk { display: grid; grid-template-columns: 1.3fr 1fr; gap: 18px; padding: 8px 4px; }
+@media (max-width: 1000px) { .sec-risk { grid-template-columns: 1fr; } .purdue-level { grid-template-columns: 1fr; } .q-row { flex-wrap: wrap; } .verdict { flex-wrap: wrap; } }
+
+/* Purdue levels on the topology */
+.purdue-rail { position: absolute; inset: 0 auto 0 0; width: 190px; overflow: hidden; pointer-events: none; background: rgba(6, 12, 22, 0.88); border-right: 1px solid var(--border-light); }
+.purdue-rail > div { position: absolute; left: 0; right: 0; display: flex; align-items: center; gap: 10px; padding: 0 8px 0 10px; border-left: 5px solid; border-bottom: 1px solid var(--border-light); overflow: hidden; }
+.purdue-rail > div.on { background: rgba(255, 255, 255, 0.14); }
+.purdue-rail b { font-size: 1.35rem; min-width: 32px; text-align: center; }
+.purdue-rail strong { display: block; font-size: 0.78rem; line-height: 1.2; color: var(--text); }
+.purdue-rail small { display: block; margin-top: 2px; font-size: 0.68rem; line-height: 1.25; color: var(--text-secondary); }
+.purdue-drop, .purdue-alert { position: absolute; top: 10px; left: 206px; max-width: calc(100% - 750px); min-width: 260px; padding: 8px 14px; border-radius: 8px; font-size: 0.82rem; pointer-events: none; z-index: 5; }
+.purdue-drop { background: #0f766e; color: #fff; } .purdue-alert { background: #4c1023; border: 1px solid #ff4d6d; color: #ffe1e7; }
+.purdue-ask { display: flex; flex-direction: column; gap: 6px; padding: 8px 0 8px 10px; border-left: 4px solid; font-size: 0.8rem; color: var(--text); }
+.purdue-ask small { display: block; color: var(--text-secondary); font-size: 0.7rem; } .purdue-ask small.t-orange { color: var(--orange); }
+.purdue-ask button { padding: 6px; border: 1px solid #55606b; border-radius: 5px; background: var(--bg); color: var(--text); font: inherit; font-weight: 600; cursor: pointer; } .purdue-ask button.on { background: #0f766e; border-color: #14b8a6; color: #fff; }
+
 .sl-view { display: inline-flex; gap: 2px; align-items: center; font-family: var(--font-mono, monospace); font-size: 0.76rem; }
 .sl-view b { display: inline-block; width: 18px; text-align: center; border-radius: 3px; background: rgba(148, 163, 184, 0.12); font-weight: 600; }
 .sl-view b.below { background: rgba(239, 68, 68, 0.3); color: #fecaca; }
 .sl-view b.ok { background: rgba(34, 197, 94, 0.2); }
 .sec-risk-row td { background: rgba(45, 212, 191, 0.03); }
-.sec-risk { display: grid; grid-template-columns: 1.1fr 1fr 1.3fr; gap: 18px; padding: 8px 4px; }
 .sec-risk h4 { font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.04em; margin: 0 0 8px; color: var(--text-secondary); }
 .sec-risk-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 5px; font-size: 0.8rem; }
 .sec-risk-line small { display: block; color: var(--text-muted); font-size: 0.68rem; }

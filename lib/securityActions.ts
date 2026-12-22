@@ -5,8 +5,9 @@
 // ============================================================
 import { useStore } from './store';
 import { generateId } from './helpers';
-import { effectiveZones, nextZoneColor } from './security';
-import type { ChecklistAnswer, ConduitInfo, FRVector, HardwareItem, SecurityZone } from '../types/machine';
+import { effectiveZones, nextZoneColor, placeInLevel } from './security';
+import { partAnswers, statusOfParts } from './iec62443Questions';
+import type { ChecklistAnswer, ChecklistStatus, ConduitInfo, FRVector, HardwareItem, PurdueLevel, SecurityZone } from '../types/machine';
 
 const today = () => new Date().toISOString().slice(0, 10);
 const asm = () => useStore.getState().assembly;
@@ -86,6 +87,35 @@ export function setAnswer(kind: 'answers' | 'machinery', id: string, patch: Part
     const map = { ...(sec[kind] || {}) };
     map[id] = { status: 'no', ...(map[id] || {}), ...patch, by: user(), date: today() };
     save({ security: { ...sec, [kind]: map } });
+}
+
+/** Answer to one of the questions of a requirement (undefined clears it); the status of the requirement follows. */
+export function answerQuestion(kind: 'answers' | 'machinery', id: string, count: number, index: number, status: ChecklistStatus | undefined) {
+    const a = asm();
+    const sec = a.security || {};
+    const map = { ...(sec[kind] || {}) };
+    const prev = map[id];
+    const parts = partAnswers(prev, count).map(p => p ?? null);
+    parts[index] = status ?? null;
+    const whole = statusOfParts(parts);
+    if (!whole && !prev?.note?.trim()) delete map[id];
+    else {
+        const next: ChecklistAnswer = { ...prev, status: whole ?? 'check', by: user(), date: today() };
+        if (count > 1) next.parts = parts; else delete next.parts;
+        map[id] = next;
+    }
+    save({ security: { ...sec, [kind]: map } });
+}
+
+/** Firewall / encryption of one link of the topology. */
+export function updateLink(edgeId: string, patch: { isFirewalled?: boolean; isEncrypted?: boolean }) {
+    const a = asm();
+    save({ networkEdges: (a.networkEdges || []).map(e => (e.id === edgeId ? { ...e, ...patch } : e)) });
+}
+
+/** Purdue level of a device on the map, chosen by a person: the device moves to that band. */
+export function setDeviceLevel(nodeId: string, level: PurdueLevel) {
+    save({ networkNodes: placeInLevel(asm().networkNodes || [], nodeId, level, true) });
 }
 
 export function setSystemTarget(slt: FRVector | undefined, reason?: string) {

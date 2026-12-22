@@ -9,7 +9,7 @@ import { Plus, Trash2, Cpu, HardDrive, Wifi, Server, MonitorSmartphone, Shield, 
 import { generateId } from '../lib/helpers';
 import { newSbomItem } from '../lib/hardware';
 import { CommitInput } from './CommitInput';
-import { PURDUE_LEVELS, BAND_H, bandY, levelOfY, guessPurdue, effectiveZones, zoneOfRow, vectorMax, hasVector } from '../lib/security';
+import { PURDUE_LEVELS, BAND_H, bandY, levelOfY, guessPurdue, effectiveZones, zoneOfRow, vectorMax, hasVector, sideOf, PURDUE_SIDES, bypassesDmz, placeInLevel, levelIsConfirmed } from '../lib/security';
 import type { PurdueLevel } from '../types/machine';
 import { addZone, updateZone, deleteZone, setRowZone } from '../lib/securityActions';
 import { useNavigate } from 'react-router-dom';
@@ -140,6 +140,14 @@ const getProtocolColors = (protocol?: string, isSelected?: boolean) => {
     return protocolColors[protocol] || protocolColors['Other'];
 };
 
+/** A name split in two lines of at most n characters. */
+function twoLines(text: string, n: number): [string, string] {
+    if (text.length <= n) return [text, ''];
+    const cut = text.lastIndexOf(' ', n) > 0 ? text.lastIndexOf(' ', n) : n;
+    const rest = text.slice(cut).trim();
+    return [text.slice(0, cut), rest.length > n - 5 ? `${rest.slice(0, n - 6)}…` : rest];
+}
+
 // ─── Component ──────────────────────────────────────────────
 export const NetworkTopology: React.FC<NetworkTopologyProps> = ({ sbom }) => {
     const assembly = useStore(s => s.assembly);
@@ -181,6 +189,16 @@ export const NetworkTopology: React.FC<NetworkTopologyProps> = ({ sbom }) => {
     const [isPanning, setIsPanning] = useState(false);
     const [panStart, setPanStart] = useState({ x: 0, y: 0 });
     const [zoom, setZoom] = useState(1);
+    const zoomRef = useRef(zoom);
+    zoomRef.current = zoom;
+    /** Zoom keeping the given point of the canvas still. */
+    const zoomAt = (factor: number, cx: number, cy: number) => {
+        const next = Math.max(0.2, Math.min(3, zoomRef.current * factor));
+        const k = next / zoomRef.current;
+        zoomRef.current = next;
+        setZoom(next);
+        setPan(p => ({ x: cx - (cx - p.x) * k, y: cy - (cy - p.y) * k }));
+    };
 
     // IEC 62443 view: Purdue bands, zone areas, colour of the links
     const navigate = useNavigate();
@@ -190,6 +208,15 @@ export const NetworkTopology: React.FC<NetworkTopologyProps> = ({ sbom }) => {
     const [newZone, setNewZone] = useState('');
     const zones = useMemo(() => effectiveZones({ securityZones: assembly.securityZones, sbom }), [assembly.securityZones, sbom]);
     const zoneOfNode = useCallback((n: TopoNode | undefined) => n ? zoneOfRow(zones, sbom.find(i => i.id === n.sbomId)) : undefined, [zones, sbom]);
+
+    const far = zoom < 0.6;
+    /** Level under the device being dragged. */
+    const dragLevel = dragPos ? levelOfY(dragPos.y) : null;
+    /** Office devices linked straight to machine devices (they must pass the DMZ, level 3.5). */
+    const isBypass = (edge: TopoEdge) => {
+        const s = nodes.find(n => n.id === edge.source), t = nodes.find(n => n.id === edge.target);
+        return !!s && !!t && bypassesDmz(levelOfY(s.y), levelOfY(t.y));
+    };
 
     // Persist changes (the store is the only copy of the map)
     const persist = useCallback((n: TopoNode[], e: TopoEdge[]) => {
@@ -227,12 +254,7 @@ export const NetworkTopology: React.FC<NetworkTopologyProps> = ({ sbom }) => {
             const cx = e.clientX - rect.left;
             const cy = e.clientY - rect.top;
             const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
-            setZoom(prev => {
-                const next = Math.max(0.2, Math.min(3, prev * factor));
-                const k = next / prev;
-                setPan(p => ({ x: cx - (cx - p.x) * k, y: cy - (cy - p.y) * k }));
-                return next;
-            });
+            zoomAt(factor, cx, cy);
         };
         el.addEventListener('wheel', onWheel, { passive: false });
         return () => el.removeEventListener('wheel', onWheel);
@@ -244,12 +266,7 @@ export const NetworkTopology: React.FC<NetworkTopologyProps> = ({ sbom }) => {
         if (!el) return;
         const { width, height } = el.getBoundingClientRect();
         const cx = width / 2, cy = height / 2;
-        setZoom(prev => {
-            const next = Math.max(0.2, Math.min(3, prev * factor));
-            const k = next / prev;
-            setPan(p => ({ x: cx - (cx - p.x) * k, y: cy - (cy - p.y) * k }));
-            return next;
-        });
+        zoomAt(factor, cx, cy);
     };
 
     // ─── REAL-TIME SYNC HOOK ──────────────────────────────────
@@ -422,17 +439,22 @@ export const NetworkTopology: React.FC<NetworkTopologyProps> = ({ sbom }) => {
     const availableItems = sbom.filter(item => !placedSbomIds.has(item.id));
 
     const addNode = (item: HardwareItem) => {
+        // it starts in the band its name suggests, beside the devices already there
+        const level = guessPurdue(item);
         const newNode: TopoNode = {
             id: generateId(),
             sbomId: item.id,
-            x: 80 + Math.random() * 300,
-            y: 80 + Math.random() * 200,
+            x: 260,
+            y: bandY(level) + 60,
             label: item.hardware || 'Unknown Device',
             ip: item.ipAddress || '',
             type: item.type || 'Hardware',
             note: item.notes || '',
         };
+        while (nodes.some(n => Math.abs(n.y - newNode.y) < NODE_H + 10 && Math.abs(n.x - newNode.x) < NODE_W + 10)) newNode.x += NODE_W + 50;
         persist([...nodes, newNode], edges);
+        setSelectedNodeId(newNode.id);
+        centerCanvas([...nodes, newNode]);
     };
 
     // new device (SBOM row + map node) and edit of the selected one
@@ -463,11 +485,11 @@ export const NetworkTopology: React.FC<NetworkTopologyProps> = ({ sbom }) => {
     // Put each device in its Purdue band (level guessed from the name), zone by zone, two rows per band
     const arrangeByPurdue = () => {
         if (!nodes.length) return;
-        if (!confirm('Place every device on the map in the band of its Purdue level (guessed from its name, you can move them afterwards)?')) return;
+        if (!confirm('Place every device on the map in the band of its Purdue level?\n\nLevels you confirmed are kept. The others are guessed from the name: check them afterwards.')) return;
         const groups = new Map<PurdueLevel, TopoNode[]>();
         for (const n of nodes) {
             const row = sbom.find(i => i.id === n.sbomId);
-            const lvl = row ? guessPurdue(row) : levelOfY(n.y);
+            const lvl = row && !levelIsConfirmed(n) ? guessPurdue(row) : levelOfY(n.y);
             groups.set(lvl, [...(groups.get(lvl) || []), n]);
         }
         const placed: TopoNode[] = [];
@@ -481,7 +503,7 @@ export const NetworkTopology: React.FC<NetworkTopologyProps> = ({ sbom }) => {
         centerCanvas(placed);
     };
     const moveToLevel = (nodeId: string, lvl: PurdueLevel) => {
-        persist(nodes.map(n => (n.id === nodeId ? { ...n, y: bandY(lvl) + 60 } : n)), edges);
+        persist(placeInLevel(nodes, nodeId, lvl, true), edges);
     };
 
     const removeNode = (nodeId: string) => {
@@ -522,8 +544,10 @@ export const NetworkTopology: React.FC<NetworkTopologyProps> = ({ sbom }) => {
             return;
         }
 
-        const viewW = rect.width;
-        const viewH = rect.height;
+        const rail = showPurdue ? 190 : 0;
+        const viewW = rect.width - rail;
+        const bar = 40; // the toolbar covers the top of the canvas
+        const viewH = rect.height - bar;
 
         // Determine zoom to fit, with padding
         const padding = 60;
@@ -531,15 +555,15 @@ export const NetworkTopology: React.FC<NetworkTopologyProps> = ({ sbom }) => {
         const scaleY = (viewH - padding * 2) / bboxH;
         let newZoom = Math.min(scaleX, scaleY);
         // Constrain zoom
-        newZoom = Math.max(0.4, Math.min(1.5, newZoom));
+        newZoom = Math.max(0.3, Math.min(1.5, newZoom));
 
         // Center point of the bounding box
         const bboxCenterX = minX + bboxW / 2;
         const bboxCenterY = minY + bboxH / 2;
 
         // Calculate translation (pan) to center the bbox in the viewport
-        const newPanX = viewW / 2 - bboxCenterX * newZoom;
-        const newPanY = viewH / 2 - bboxCenterY * newZoom;
+        const newPanX = rail + viewW / 2 - bboxCenterX * newZoom;
+        const newPanY = bar + viewH / 2 - bboxCenterY * newZoom;
 
         setZoom(newZoom);
         setPan({ x: newPanX, y: newPanY });
@@ -559,7 +583,7 @@ export const NetworkTopology: React.FC<NetworkTopologyProps> = ({ sbom }) => {
             <div
                 ref={containerRef}
                 style={{
-                    flex: 1, position: 'relative', overflow: 'hidden',
+                    flex: 1, position: 'relative', overflow: 'hidden', userSelect: 'none',
                     background: '#060c16',
                     backgroundImage: 'radial-gradient(circle, rgba(14,165,233,0.06) 1px, transparent 1px)',
                     backgroundSize: '20px 20px',
@@ -599,17 +623,16 @@ export const NetworkTopology: React.FC<NetworkTopologyProps> = ({ sbom }) => {
                         <rect className="topo-bg" x="-5000" y="-5000" width="10000" height="10000" fill="transparent" />
 
                         {/* Purdue levels: one horizontal band each; a device's level is the band it sits in */}
-                        {showPurdue && PURDUE_LEVELS.map((l, i) => (
-                            <g key={l.level} style={{ pointerEvents: 'none' }}>
-                                <rect x={-5000} y={bandY(l.level)} width={10000} height={BAND_H}
-                                    fill={l.level === '3.5' ? 'rgba(239,68,68,0.05)' : i % 2 ? 'rgba(148,163,184,0.035)' : 'rgba(148,163,184,0.065)'} />
-                                <line x1={-5000} x2={5000} y1={bandY(l.level)} y2={bandY(l.level)} stroke="rgba(148,163,184,0.25)" strokeDasharray="6,6" />
-                                <text x={(-pan.x) / zoom + 12} y={bandY(l.level) + 8 + 14 / Math.max(zoom, 0.4)} fill="rgba(148,163,184,0.75)" fontSize={14 / Math.max(zoom, 0.4)} fontWeight={700} fontFamily="'Rajdhani', sans-serif">
-                                    L{l.level} · {l.name.toUpperCase()}
-                                </text>
-                                <text x={(-pan.x) / zoom + 12} y={bandY(l.level) + 22 + 18 / Math.max(zoom, 0.4)} fill="rgba(148,163,184,0.45)" fontSize={10 / Math.max(zoom, 0.4)} fontFamily="'Rajdhani', sans-serif">{l.examples}</text>
-                            </g>
-                        ))}
+                        {showPurdue && PURDUE_LEVELS.map((l, i) => {
+                            const color = PURDUE_SIDES[sideOf(l.level)].color;
+                            const target = dragLevel === l.level;
+                            return (
+                                <g key={l.level} style={{ pointerEvents: 'none' }}>
+                                    <rect x={-5000} y={bandY(l.level)} width={10000} height={BAND_H} fill={color} fillOpacity={target ? 0.2 : i % 2 ? 0.035 : 0.075} />
+                                    <line x1={-5000} x2={5000} y1={bandY(l.level)} y2={bandY(l.level)} stroke={color} strokeOpacity={0.5} strokeWidth={(i > 0 && sideOf(PURDUE_LEVELS[i - 1].level) !== sideOf(l.level) ? 3 : 1) / zoom} />
+                                </g>
+                            );
+                        })}
 
                         {/* Zones: a coloured area around the devices of each zone */}
                         {showZones && zones.map(z => {
@@ -622,7 +645,7 @@ export const NetworkTopology: React.FC<NetworkTopologyProps> = ({ sbom }) => {
                             return (
                                 <g key={z.id} style={{ pointerEvents: 'none' }}>
                                     <rect x={x0} y={y0} width={x1 - x0} height={y1 - y0} rx={14} fill={`${z.color}14`} stroke={z.color} strokeOpacity={0.7} strokeWidth={1.5} strokeDasharray="8,5" />
-                                    <text x={x0 + 12} y={y0 + 16} fill={z.color} fontSize={12} fontWeight={700} fontFamily="'Rajdhani', sans-serif">
+                                    <text x={x0 + 12} y={zoom < 0.8 ? y0 - 6 : y0 + 16} fill={z.color} fontSize={Math.min(24, 12 / Math.min(1, zoom))} fontWeight={700} fontFamily="'Rajdhani', sans-serif">
                                         {z.name.toUpperCase()}{hasVector(z.slt) ? `  ·  SL-T ${sl}` : '  ·  SL-T not set'}
                                     </text>
                                 </g>
@@ -639,7 +662,8 @@ export const NetworkTopology: React.FC<NetworkTopologyProps> = ({ sbom }) => {
                             const zs = zoneOfNode(nodes.find(n => n.id === edge.source));
                             const zt = zoneOfNode(nodes.find(n => n.id === edge.target));
                             const isConduit = !!(zs && zt && zs.id !== zt.id);
-                            const colors = colorBy === 'protocol' || isEdgeSelected
+                            const bypass = showPurdue && isBypass(edge);
+                            const colors = bypass && !isEdgeSelected ? { stroke: '#ff4d6d', glow: 'rgba(255,77,109,0.4)', text: '#ff9db2' } : colorBy === 'protocol' || isEdgeSelected
                                 ? getProtocolColors(edge.protocol, isEdgeSelected)
                                 : isConduit ? { stroke: '#f8fafc', glow: 'rgba(248,250,252,0.25)', text: '#f8fafc' }
                                     : zs && zt ? { stroke: zs.color, glow: `${zs.color}55`, text: zs.color }
@@ -648,6 +672,7 @@ export const NetworkTopology: React.FC<NetworkTopologyProps> = ({ sbom }) => {
                             // Construct a highly detailed description of connection data to show directly on the network line
                             const displayParts = [];
                             const protoName = edge.protocol === 'Other' ? (edge.customProtocol || 'Custom') : edge.protocol;
+                            if (bypass) displayParts.push('⚠ skips the DMZ ·');
                             displayParts.push(protoName || 'Not Configured');
                             
                             if (edge.protocol) {
@@ -770,6 +795,7 @@ export const NetworkTopology: React.FC<NetworkTopologyProps> = ({ sbom }) => {
                             const isSelected = selectedNodeId === node.id;
                             const nz = zoneOfNode(node);
                             const accent = nz?.color || color;
+                            const shortName = twoLines(node.label, 15);
                             return (
                                 <g key={node.id} transform={`translate(${node.x}, ${node.y})`}>
                                     {/* Glow behind selected node */}
@@ -807,6 +833,15 @@ export const NetworkTopology: React.FC<NetworkTopologyProps> = ({ sbom }) => {
                                     />
 
 
+                                    {/* Zoomed out: only the name, large enough to read */}
+                                    {far && (
+                                        <text x={14} y={30} fill="#f1f5f9" fontSize="21" fontWeight="700" fontFamily="'Rajdhani', sans-serif" style={{ pointerEvents: 'none' }}>
+                                            <tspan>{shortName[0]}</tspan>
+                                            <tspan x={14} dy={24}>{shortName[1]}</tspan>
+                                            <title>{node.label}</title>
+                                        </text>
+                                    )}
+                                    {!far && <>
                                     {/* Label */}
                                     <text
                                         x={14} y={26}
@@ -851,8 +886,21 @@ export const NetworkTopology: React.FC<NetworkTopologyProps> = ({ sbom }) => {
                                         fontFamily="'Rajdhani', sans-serif"
                                         style={{ pointerEvents: 'none', textTransform: 'uppercase' }}
                                     >
-                                        {node.type} · <tspan fill={nz ? nz.color : '#64748b'} fontWeight={700}>{(nz ? nz.name : 'no zone').slice(0, 16)}</tspan> · L{levelOfY(node.y)}
+                                        {node.type} · <tspan fill={nz ? nz.color : '#64748b'} fontWeight={700}>{(nz ? nz.name : 'no zone').slice(0, 14)}</tspan>
                                     </text>
+
+                                    </>}
+
+                                    {/* Purdue level: filled when a person confirmed it, "?" while it is only a position on the map */}
+                                    {(() => {
+                                        const lvl = levelOfY(node.y), sure = levelIsConfirmed(node), c = PURDUE_SIDES[sideOf(lvl)].color;
+                                        return (
+                                            <g transform={far ? `translate(${NODE_W - 64}, ${NODE_H - 30}) scale(1.4)` : `translate(${NODE_W - 54}, 33)`} style={{ pointerEvents: 'none' }}>
+                                                <rect width={40} height={19} rx={5} fill={sure ? c : '#0f172a'} stroke={c} strokeWidth={1.5} strokeDasharray={sure ? undefined : '3,2'} />
+                                                <text x={20} y={14} textAnchor="middle" fontSize="12" fontWeight={700} fill={sure ? '#0b1220' : c}>L{lvl}{sure ? '' : '?'}</text>
+                                            </g>
+                                        );
+                                    })()}
 
                                     {/* Connect handle (right) */}
                                     <circle
@@ -1151,11 +1199,31 @@ export const NetworkTopology: React.FC<NetworkTopologyProps> = ({ sbom }) => {
                     );
                 })()}
 
+                {/* Names of the levels: always readable on the left, whatever the pan and zoom */}
+                {showPurdue && (
+                    <div className="purdue-rail">
+                        {PURDUE_LEVELS.map(l => {
+                            const h = BAND_H * zoom, side = PURDUE_SIDES[sideOf(l.level)];
+                            const count = nodes.filter(n => levelOfY(n.y) === l.level).length;
+                            return (
+                                <div key={l.level} className={dragLevel === l.level ? 'on' : ''} title={`${l.name}: ${l.examples}\n${side.name}: ${side.hint}`} style={{ top: bandY(l.level) * zoom + pan.y, height: h, borderLeftColor: side.color }}>
+                                    <b style={{ color: side.color }}>{l.level}</b>
+                                    <span><strong>{l.name}</strong>{h > 62 && <small>{l.examples}</small>}{h > 96 && <small>{side.name} · {count} device{count === 1 ? '' : 's'}</small>}</span>
+                                </div>
+                            );
+                        })}
+                    </div>
+                )}
+                {showPurdue && dragLevel && <div className="purdue-drop">Release here: level <b>{dragLevel}</b>, {PURDUE_LEVELS.find(l => l.level === dragLevel)!.name}</div>}
+                {showPurdue && !dragLevel && edges.some(isBypass) && (
+                    <div className="purdue-alert"><b>{edges.filter(isBypass).length} link(s) in red</b> skip the DMZ: they must pass through level 3.5.</div>
+                )}
+
                 {/* Viewport controls — same as the Albero diagram */}
                 <div className="diagram-toolbar">
                     <button className="btn-icon" title="Zoom in" onClick={() => zoomCenter(1.25)}><ZoomIn size={15} /></button>
-                    <button className="btn-icon" title="Zoom indietro" onClick={() => zoomCenter(1 / 1.25)}><ZoomOut size={15} /></button>
-                    <button className="btn-icon" title="Adatta e centra" onClick={() => centerCanvas()}><Maximize2 size={15} /></button>
+                    <button className="btn-icon" title="Zoom out" onClick={() => zoomCenter(1 / 1.25)}><ZoomOut size={15} /></button>
+                    <button className="btn-icon" title="Fit and centre" onClick={() => centerCanvas()}><Maximize2 size={15} /></button>
                     <span className="diagram-zoom-label">{Math.round(zoom * 100)}%</span>
                     <span className="diagram-sep" />
                     <label className="diagram-check" title="Purdue levels as horizontal bands"><input type="checkbox" checked={showPurdue} onChange={e => setShowPurdue(e.target.checked)} /> Purdue</label>
@@ -1229,14 +1297,24 @@ export const NetworkTopology: React.FC<NetworkTopologyProps> = ({ sbom }) => {
                                     {zones.map(z => <option key={z.id} value={z.name}>Zone: {z.name}</option>)}
                                     <option value="__new">+ New zone…</option>
                                 </select>
-                                {selectedNodeId && (
-                                    <select style={{ ...fieldStyle, width: 74, flex: '0 0 auto' }} title="Purdue level (moves the device to that band)"
-                                        value={levelOfY(nodes.find(n => n.id === selectedNodeId)?.y || 0)}
-                                        onChange={e => moveToLevel(selectedNodeId, e.target.value as PurdueLevel)}>
-                                        {PURDUE_LEVELS.map(l => <option key={l.level} value={l.level}>L{l.level}</option>)}
-                                    </select>
-                                )}
                             </div>
+                            {(() => {
+                                const n = nodes.find(x => x.id === selectedNodeId);
+                                if (!n) return null;
+                                const lvl = levelOfY(n.y), sure = levelIsConfirmed(n), guess = guessPurdue(selItem);
+                                const info = PURDUE_LEVELS.find(l => l.level === lvl)!;
+                                return (
+                                    <div className="purdue-ask" style={{ borderLeftColor: PURDUE_SIDES[sideOf(lvl)].color }}>
+                                        <div>Is this device at level <b>{lvl}</b>, {info.name}?<small>{info.examples}</small></div>
+                                        {!sure && guess !== lvl && <small className="t-orange">From its name it looks like level {guess}.</small>}
+                                        <button type="button" className={sure ? 'on' : ''} aria-pressed={sure} onClick={() => moveToLevel(n.id, lvl)}>{sure ? '✓ Yes, confirmed' : 'Yes'}</button>
+                                        <select style={fieldStyle} aria-label="No, move it to another Purdue level" value="" onChange={e => e.target.value && moveToLevel(n.id, e.target.value as PurdueLevel)}>
+                                            <option value="">No, it is at level…</option>
+                                            {PURDUE_LEVELS.filter(l => l.level !== lvl).map(l => <option key={l.level} value={l.level}>{l.level} – {l.name}</option>)}
+                                        </select>
+                                    </div>
+                                );
+                            })()}
                             <div style={{ fontSize: 9, color: '#64748b' }}>Remove it from the map with the red ✕ on the device; its SBOM row stays.</div>
                         </div>
                     )}

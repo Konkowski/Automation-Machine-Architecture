@@ -41,6 +41,35 @@ export function levelOfY(y: number): PurdueLevel {
 /** Numeric rank for comparisons: 0, 1, 2, 3, 3.5, 4, 5. */
 export const rank = (l: PurdueLevel) => Number(l);
 
+/** A direct link between the office network (L4, L5) and the machine network (L0 to L3): it skips the industrial DMZ. */
+export const bypassesDmz = (a: PurdueLevel, b: PurdueLevel) => Math.max(rank(a), rank(b)) >= 4 && Math.min(rank(a), rank(b)) <= 3;
+
+export type PurdueSide = 'IT' | 'DMZ' | 'OT';
+/** Office network, border, or machine network. */
+export const sideOf = (l: PurdueLevel): PurdueSide => (rank(l) >= 4 ? 'IT' : l === '3.5' ? 'DMZ' : 'OT');
+export const PURDUE_SIDES: Record<PurdueSide, { name: string; hint: string; color: string }> = {
+    IT: { name: 'Office network (IT)', hint: 'Never linked straight to the machine', color: '#a78bfa' },
+    DMZ: { name: 'Border (DMZ)', hint: 'All traffic between office and machine passes here', color: '#f5933d' },
+    OT: { name: 'Machine network (OT)', hint: 'Everything that runs the machine', color: '#4aa3f0' },
+};
+
+interface MapNode { id: string; x: number; y: number; levelConfirmed?: PurdueLevel }
+const NODE_STEP = 210;
+/** Moves a node to the band of a level, beside the nodes already there; `confirmed` records that a person chose it. */
+export function placeInLevel<T extends MapNode>(nodes: T[], id: string, level: PurdueLevel, confirmed: boolean): T[] {
+    const y = bandY(level) + 60;
+    return nodes.map(n => {
+        if (n.id !== id) return n;
+        const mark = confirmed ? { levelConfirmed: level } : {};
+        if (levelOfY(n.y) === level) return { ...n, ...mark };
+        let x = n.x;
+        while (nodes.some(o => o.id !== id && Math.abs(o.y - y) < NODE_H + 10 && Math.abs(o.x - x) < NODE_STEP - 10)) x += NODE_STEP;
+        return { ...n, x, y, ...mark };
+    });
+}
+/** The level was confirmed by a person and the node is still in that band. */
+export const levelIsConfirmed = (n: Pick<MapNode, 'y' | 'levelConfirmed'>) => n.levelConfirmed !== undefined && n.levelConfirmed === levelOfY(n.y);
+
 /** First guess of a device's Purdue level from its name and type (used by "Arrange by Purdue level"). */
 export function guessPurdue(h: Pick<HardwareItem, 'hardware' | 'type' | 'supplierCode' | 'notes'>): PurdueLevel {
     const t = `${h.hardware || ''} ${h.supplierCode || ''} ${h.notes || ''}`.toLowerCase();
@@ -88,7 +117,7 @@ export interface Conduit {
     sltDate?: string;
 }
 
-export interface NetDevice { nodeId: string; row: HardwareItem; zone?: SecurityZone; level: PurdueLevel; x: number; y: number }
+export interface NetDevice { nodeId: string; levelConfirmed: boolean; row: HardwareItem; zone?: SecurityZone; level: PurdueLevel; x: number; y: number }
 
 /** Devices on the map with their zone and Purdue level. */
 export function networkDevices(a: AssemblyProject, zones = effectiveZones(a)): NetDevice[] {
@@ -97,7 +126,7 @@ export function networkDevices(a: AssemblyProject, zones = effectiveZones(a)): N
     for (const n of a.networkNodes || []) {
         const row = rows.get(n.sbomId);
         if (!row) continue;
-        out.push({ nodeId: n.id, row, zone: zoneOfRow(zones, row), level: levelOfY(n.y), x: n.x, y: n.y });
+        out.push({ nodeId: n.id, levelConfirmed: levelIsConfirmed(n), row, zone: zoneOfRow(zones, row), level: levelOfY(n.y), x: n.x, y: n.y });
     }
     return out;
 }
@@ -135,7 +164,9 @@ export const vectorText = (v?: FRVector) => (hasVector(v) ? `SL-T (${v!.join(', 
 export const vectorMax = (v?: FRVector) => (v ? Math.max(0, ...v) : 0);
 
 // ─── Checks ─────────────────────────────────────────────────
-export interface SecurityFinding { level: 'error' | 'warning' | 'info'; text: string; ref?: string; zoneId?: string; nodeIds?: string[]; conduitKey?: string }
+/** Where a finding is solved: a step of the Security page, the topology or the SBOM. */
+export type FindingPlace = 'zones' | 'levels' | 'conduits' | 'devices' | 'gaps' | 'topology' | 'sbom';
+export interface SecurityFinding { level: 'error' | 'warning' | 'info'; text: string; todo: string; step: FindingPlace; ref?: string; zoneId?: string; nodeIds?: string[]; conduitKey?: string }
 
 const REMOTE = /(secomea|ewon|tosibox|vpn|teleserv|remote access|router|4g|lte|modem)/i;
 const SAFETY = /(safety|sicherheit|reer|mosaic|pilz|pnoz|g9sp|flexi|f-cpu|failsafe|fail-safe|sil\b|ple\b)/i;
@@ -158,35 +189,35 @@ export function securityChecks(a: AssemblyProject): SecurityFinding[] {
 
     // devices without a zone
     const noZone = devices.filter(d => !d.zone && ((d.row.ipAddress || '').trim() || linked.has(d.nodeId)));
-    if (noZone.length) out.push({ level: 'warning', ref: 'ZCR 3 / SR 5.1', text: `${noZone.length} networked device(s) without a zone: ${noZone.slice(0, 6).map(d => d.row.hardware).join(', ')}${noZone.length > 6 ? '…' : ''}`, nodeIds: noZone.map(d => d.nodeId) });
+    if (noZone.length) out.push({ level: 'warning', step: 'topology', todo: 'Open the topology, select each of these devices and choose its zone.', ref: 'ZCR 3 / SR 5.1', text: `${noZone.length} networked device(s) without a zone: ${noZone.slice(0, 6).map(d => d.row.hardware).join(', ')}${noZone.length > 6 ? '…' : ''}`, nodeIds: noZone.map(d => d.nodeId) });
 
     // zones
     for (const z of zones) {
         const members = devices.filter(d => d.zone?.id === z.id);
-        if (!members.length && !(a.sbom || []).some(r => zoneOfRow(zones, r)?.id === z.id)) out.push({ level: 'info', text: `Zone "${z.name}" has no devices.`, zoneId: z.id });
-        if (!hasVector(z.slt)) out.push({ level: 'warning', ref: 'ZCR 5', text: `Zone "${z.name}": target security level (SL-T) not set.`, zoneId: z.id });
-        else if (!z.sltReason?.trim()) out.push({ level: 'info', ref: 'ZCR 5', text: `Zone "${z.name}": SL-T has no reason recorded (risk assessment, customer URS…).`, zoneId: z.id });
+        if (!members.length && !(a.sbom || []).some(r => zoneOfRow(zones, r)?.id === z.id)) out.push({ level: 'info', step: 'topology', todo: 'Give the zone at least one device in the topology, or delete the zone.', text: `Zone "${z.name}" has no devices.`, zoneId: z.id });
+        if (!hasVector(z.slt)) out.push({ level: 'warning', step: 'zones', todo: 'Do the risk assessment of the zone, then choose its target level.', ref: 'ZCR 5', text: `Zone "${z.name}": target security level (SL-T) not set.`, zoneId: z.id });
+        else if (!z.sltReason?.trim()) out.push({ level: 'info', step: 'zones', todo: 'Write why this level was chosen, in the field "Why this level?" of the zone.', ref: 'ZCR 5', text: `Zone "${z.name}": SL-T has no reason recorded (risk assessment, customer URS…).`, zoneId: z.id });
 
         const remote = members.filter(d => REMOTE.test(d.row.hardware || ''));
         const control = members.filter(d => !REMOTE.test(d.row.hardware || ''));
-        if (remote.length && control.length) out.push({ level: 'warning', ref: 'SR 5.1 / SR 1.13', text: `Zone "${z.name}": remote access (${remote.map(d => d.row.hardware).join(', ')}) shares the zone with control devices. Put remote access in its own zone, with a conduit to the machine.`, zoneId: z.id, nodeIds: remote.map(d => d.nodeId) });
+        if (remote.length && control.length) out.push({ level: 'warning', step: 'topology', todo: 'Create a zone for remote access in the topology and move the remote access device into it.', ref: 'SR 5.1 / SR 1.13', text: `Zone "${z.name}": remote access (${remote.map(d => d.row.hardware).join(', ')}) shares the zone with control devices. Put remote access in its own zone, with a conduit to the machine.`, zoneId: z.id, nodeIds: remote.map(d => d.nodeId) });
         const safety = members.filter(d => SAFETY.test(d.row.hardware || ''));
         const exposed = members.filter(d => HMI_IT.test(d.row.hardware || '') || REMOTE.test(d.row.hardware || ''));
-        if (safety.length && exposed.length) out.push({ level: 'warning', ref: 'SR 5.1 RE(3)', text: `Zone "${z.name}": safety device (${safety.map(d => d.row.hardware).join(', ')}) in the same zone as ${exposed.map(d => d.row.hardware).join(', ')}. Safety functions usually get their own zone.`, zoneId: z.id, nodeIds: safety.map(d => d.nodeId) });
+        if (safety.length && exposed.length) out.push({ level: 'warning', step: 'topology', todo: 'Create a safety zone in the topology and move the safety device into it.', ref: 'SR 5.1 RE(3)', text: `Zone "${z.name}": safety device (${safety.map(d => d.row.hardware).join(', ')}) in the same zone as ${exposed.map(d => d.row.hardware).join(', ')}. Safety functions usually get their own zone.`, zoneId: z.id, nodeIds: safety.map(d => d.nodeId) });
         const levels = [...new Set(members.map(d => d.level))].sort((x, y) => rank(y) - rank(x));
-        if (levels.some(l => rank(l) >= 4) && levels.some(l => rank(l) <= 3)) out.push({ level: 'error', ref: 'Purdue', text: `Zone "${z.name}" spans enterprise and control levels (L${levels.join(', L')}). IT and OT need separate zones.`, zoneId: z.id });
+        if (levels.some(x => levels.some(y => bypassesDmz(x, y)))) out.push({ level: 'error', step: 'topology', todo: 'Split the zone in two: one for the office devices, one for the machine devices.', ref: 'Purdue', text: `Zone "${z.name}" spans enterprise and control levels (L${levels.join(', L')}). IT and OT need separate zones.`, zoneId: z.id });
     }
 
     // conduits
     for (const c of conduits) {
         const name = `${c.a.name} ↔ ${c.b.name}`;
-        if (!hasVector(c.slt)) out.push({ level: 'warning', ref: 'ZCR 5', text: `Conduit ${name}: SL-T not set.`, conduitKey: c.key });
-        if (!c.allFirewalled) out.push({ level: 'warning', ref: 'SR 5.2', text: `Conduit ${name}: ${c.edges.filter(e => !e.isFirewalled).length} link(s) cross the zone boundary with no firewall (zone boundary protection).`, conduitKey: c.key });
+        if (!hasVector(c.slt)) out.push({ level: 'warning', step: 'conduits', todo: 'Choose the target level of the conduit.', ref: 'ZCR 5', text: `Conduit ${name}: SL-T not set.`, conduitKey: c.key });
+        if (!c.allFirewalled) out.push({ level: 'warning', step: 'conduits', todo: 'Put a firewall on the links listed under this conduit, then answer Yes to the firewall question.', ref: 'SR 5.2', text: `Conduit ${name}: ${c.edges.filter(e => !e.isFirewalled).length} link(s) cross the zone boundary with no firewall (zone boundary protection).`, conduitKey: c.key });
         const zoneMax = maxVector([c.a.slt, c.b.slt]);
-        if (hasVector(c.slt) && hasVector(zoneMax) && c.slt!.some((v, i) => v < zoneMax[i])) out.push({ level: 'info', ref: 'ZCR 5', text: `Conduit ${name}: SL-T lower than one of its zones in FR ${c.slt!.map((v, i) => (v < zoneMax[i] ? i + 1 : 0)).filter(Boolean).join(', ')}. Check that this is intended.`, conduitKey: c.key });
-        for (const p of c.protocols) if (NO_AUTH[p]) out.push({ level: 'warning', ref: 'SR 1.2 / SR 3.1', text: `Conduit ${name}: ${NO_AUTH[p]}. Crossing a zone boundary it needs a compensating measure (firewall rules, a secure protocol).`, conduitKey: c.key });
+        if (hasVector(c.slt) && hasVector(zoneMax) && c.slt!.some((v, i) => v < zoneMax[i])) out.push({ level: 'info', step: 'conduits', todo: 'Raise the target of the conduit, or write in the reason why a lower level is enough.', ref: 'ZCR 5', text: `Conduit ${name}: SL-T lower than one of its zones in FR ${c.slt!.map((v, i) => (v < zoneMax[i] ? i + 1 : 0)).filter(Boolean).join(', ')}. Check that this is intended.`, conduitKey: c.key });
+        for (const p of c.protocols) if (NO_AUTH[p]) out.push({ level: 'warning', step: 'conduits', todo: 'Use a secure protocol on the link, or protect it with firewall rules and describe them in the reason.', ref: 'SR 1.2 / SR 3.1', text: `Conduit ${name}: ${NO_AUTH[p]}. Crossing a zone boundary it needs a compensating measure (firewall rules, a secure protocol).`, conduitKey: c.key });
         const fr4 = maxVector([c.slt])[3];
-        if (fr4 >= 2 && !c.allEncrypted) out.push({ level: 'warning', ref: 'SR 4.1', text: `Conduit ${name}: FR4 target ${fr4} but not every link is encrypted.`, conduitKey: c.key });
+        if (fr4 >= 2 && !c.allEncrypted) out.push({ level: 'warning', step: 'conduits', todo: 'Encrypt every link of the conduit, then answer Yes to the encryption question.', ref: 'SR 4.1', text: `Conduit ${name}: FR4 target ${fr4} but not every link is encrypted.`, conduitKey: c.key });
     }
 
     // links
@@ -194,22 +225,22 @@ export function securityChecks(a: AssemblyProject): SecurityFinding[] {
         const s = byNode.get(e.source), t = byNode.get(e.target);
         if (!s || !t) continue;
         const hi = rank(s.level) > rank(t.level) ? s : t, lo = hi === s ? t : s;
-        if (rank(hi.level) >= 4 && rank(lo.level) <= 3) out.push({ level: 'error', ref: 'Purdue / SR 5.1', text: `${hi.row.hardware} (L${hi.level}) is linked straight to ${lo.row.hardware} (L${lo.level}): traffic between IT and the control network must pass the industrial DMZ (L3.5).`, nodeIds: [s.nodeId, t.nodeId] });
-        else if (rank(hi.level) - rank(lo.level) >= 2 && !(hi.level === '3.5' && rank(lo.level) >= 1)) out.push({ level: 'info', ref: 'Purdue', text: `${hi.row.hardware} (L${hi.level}) → ${lo.row.hardware} (L${lo.level}) skips a level. Fine if intended (e.g. HMI to drive), check it.`, nodeIds: [s.nodeId, t.nodeId] });
-        if (!e.protocol) out.push({ level: 'info', text: `Link ${s.row.hardware} ↔ ${t.row.hardware}: no protocol set.`, nodeIds: [s.nodeId, t.nodeId] });
+        if (bypassesDmz(hi.level, lo.level)) out.push({ level: 'error', step: 'levels', todo: 'Remove the direct link and pass through a device at level 3.5 (firewall, gateway). If the level of a device is wrong, correct it.', ref: 'Purdue / SR 5.1', text: `${hi.row.hardware} (L${hi.level}) is linked straight to ${lo.row.hardware} (L${lo.level}): traffic between IT and the control network must pass the industrial DMZ (L3.5).`, nodeIds: [s.nodeId, t.nodeId] });
+        else if (rank(hi.level) - rank(lo.level) >= 2 && !(hi.level === '3.5' && rank(lo.level) >= 1)) out.push({ level: 'info', step: 'levels', todo: 'Check that the two levels are right and that this link is really needed.', ref: 'Purdue', text: `${hi.row.hardware} (L${hi.level}) → ${lo.row.hardware} (L${lo.level}) skips a level. Fine if intended (e.g. HMI to drive), check it.`, nodeIds: [s.nodeId, t.nodeId] });
+        if (!e.protocol) out.push({ level: 'info', step: 'topology', todo: 'Click the link in the topology and choose its protocol.', text: `Link ${s.row.hardware} ↔ ${t.row.hardware}: no protocol set.`, nodeIds: [s.nodeId, t.nodeId] });
     }
 
     // phase 2: capabilities against targets
-    for (const g of securityGaps(a)) if (g.frs.length) out.push({ level: 'warning', ref: 'ZCR 6 / SL-C < SL-T', text: `${g.kind === 'zone' ? 'Zone' : 'Conduit'} ${g.name}: capability below target in FR ${g.frs.join(', ')} (SL-T ${g.slt.join(',')} vs SL-C ${g.slc.join(',')}). Countermeasures are needed.` });
+    for (const g of securityGaps(a)) if (g.frs.length) out.push({ level: 'warning', step: 'gaps', todo: 'See what is missing for each area and add the countermeasure.', ref: 'ZCR 6 / SL-C < SL-T', text: `${g.kind === 'zone' ? 'Zone' : 'Conduit'} ${g.name}: capability below target in FR ${g.frs.join(', ')} (SL-T ${g.slt.join(',')} vs SL-C ${g.slc.join(',')}). Countermeasures are needed.` });
     for (const z of zones) {
         const { unassessed } = zoneSlc(a, z, devices, conduits);
-        if (hasVector(z.slt) && unassessed.length) out.push({ level: 'info', ref: 'SL-C', text: `Zone "${z.name}": capabilities not entered for ${unassessed.slice(0, 5).join(', ')}${unassessed.length > 5 ? '…' : ''}, so its SL-C counts as 0.`, zoneId: z.id });
+        if (hasVector(z.slt) && unassessed.length) out.push({ level: 'info', step: 'devices', todo: 'Answer the questions of these devices.', ref: 'SL-C', text: `Zone "${z.name}": capabilities not entered for ${unassessed.slice(0, 5).join(', ')}${unassessed.length > 5 ? '…' : ''}, so its SL-C counts as 0.`, zoneId: z.id });
     }
 
     // duplicate IPs
     const ips = new Map<string, string[]>();
     for (const r of a.sbom || []) { const ip = (r.ipAddress || '').trim(); if (ip && /\d+\.\d+\.\d+\.\d+/.test(ip)) ips.set(ip, [...(ips.get(ip) || []), r.hardware]); }
-    for (const [ip, names] of ips) if (names.length > 1) out.push({ level: 'error', text: `IP ${ip} used twice: ${names.join(', ')}.` });
+    for (const [ip, names] of ips) if (names.length > 1) out.push({ level: 'error', step: 'sbom', todo: 'Give each device its own IP address in the SBOM.', text: `IP ${ip} used twice: ${names.join(', ')}.` });
 
     const order = { error: 0, warning: 1, info: 2 };
     return out.sort((x, y) => order[x.level] - order[y.level]);
@@ -221,6 +252,32 @@ export function systemTarget(a: AssemblyProject): FRVector {
     if (hasVector(a.security?.systemSlt)) return a.security!.systemSlt!;
     const zones = effectiveZones(a);
     return maxVector([...zones.map(z => z.slt), ...(a.conduits || []).map(c => c.slt)]);
+}
+
+export interface Verdict { answer: 'yes' | 'no' | 'unknown'; reasons: { text: string; step: 'zones' | 'conduits' | 'gaps' | 'checks' | 'checklist' }[] }
+/**
+ * Does the machine meet its target? "No" as soon as something is known to be wrong, "unknown" while
+ * something is still missing, "yes" only when nothing is open.
+ */
+export function securityVerdict(a: AssemblyProject): Verdict {
+    const wrong: Verdict['reasons'] = [], missing: Verdict['reasons'] = [];
+    const zones = effectiveZones(a), conduits = deriveConduits(a, zones);
+    const n = (k: number, one: string, many: string) => `${k} ${k === 1 ? one : many}`;
+    const errors = securityChecks(a).filter(f => f.level === 'error').length;
+    const gaps = securityGaps(a).filter(g => g.frs.length).length;
+    const ans = a.security?.answers || {};
+    const open = checklistResult(a).flatMap(r => r.open);
+    const no = open.filter(id => ans[id]?.status === 'no').length;
+    if (errors) wrong.push({ step: 'checks', text: `${n(errors, 'error', 'errors')} found by the automatic checks` });
+    if (gaps) wrong.push({ step: 'gaps', text: `${n(gaps, 'zone or conduit is', 'zones or conduits are')} below the target level` });
+    if (no) wrong.push({ step: 'checklist', text: `${n(no, 'requirement', 'requirements')} answered No` });
+    if (!zones.length) missing.push({ step: 'zones', text: 'no zones defined' });
+    const noTarget = zones.filter(z => !hasVector(z.slt)).length, cNoTarget = conduits.filter(c => !hasVector(c.slt)).length;
+    if (noTarget) missing.push({ step: 'zones', text: `${n(noTarget, 'zone', 'zones')} without a target level` });
+    if (cNoTarget) missing.push({ step: 'conduits', text: `${n(cNoTarget, 'conduit', 'conduits')} without a target level` });
+    if (!hasVector(systemTarget(a))) missing.push({ step: 'checklist', text: 'no target level for the machine' });
+    if (open.length - no) missing.push({ step: 'checklist', text: `${n(open.length - no, 'requirement', 'requirements')} still to answer` });
+    return { answer: wrong.length ? 'no' : missing.length ? 'unknown' : 'yes', reasons: [...wrong, ...missing] };
 }
 
 export const isDone = (x?: ChecklistAnswer) => x?.status === 'yes' || x?.status === 'na';
@@ -310,7 +367,7 @@ export function deviceSlc(h: HardwareItem): FRVector {
         c.dos ? 2 : c.hardening || c.backup ? 1 : 0,
     ];
 }
-export const deviceAssessed = (h: HardwareItem) => hasVector(h.sec?.cert) || Object.values(h.sec?.caps || {}).some(Boolean) || !!h.sec?.preset;
+export const deviceAssessed = (h: HardwareItem) => hasVector(h.sec?.cert) || Object.values(h.sec?.caps || {}).some(v => typeof v === 'boolean') || !!h.sec?.preset;
 
 /** What a link's protocol and settings allow, per FR (used for conduits). */
 export function linkSlc(e: any): FRVector {
@@ -361,7 +418,7 @@ export const EXPOSURES: { id: 'plant' | 'remote' | 'internet' | 'usb' | 'wireles
 ];
 export const ACTORS = ['', '1 – casual, by mistake', '2 – intentional, simple means (insider, low skill)', '3 – sophisticated: IACS skills, moderate resources (criminal, hacktivist)', '4 – extended resources, high motivation (state-level)'];
 
-export interface SltProposal { slt: FRVector; likelihood: number; why: string[]; complete: boolean }
+export interface SltProposal { slt: FRVector; likelihood: number; why: string[]; complete: boolean; /** exposure questions with no answer yet: they count as No */ unanswered: number }
 
 /**
  * Proposed SL-T per FR = risk (consequence × likelihood) mapped to 1–4, raised to the attacker's
@@ -394,7 +451,8 @@ export function proposeSlt(r: ZoneRisk | undefined): SltProposal {
         return Math.min(4, sl);
     });
     const complete = CONSEQUENCES.every(k => c(k.id) > 0) && actor > 0;
-    return { slt, likelihood: L, why, complete };
+    const unanswered = EXPOSURES.filter(e => typeof x[e.id] !== 'boolean').length;
+    return { slt, likelihood: L, why, complete, unanswered };
 }
 
 // ─── Gaps between target and capability ─────────────────────

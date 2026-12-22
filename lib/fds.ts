@@ -17,6 +17,7 @@ import type { AssemblyNode, AssemblyProject, BlockBase, CodebaseInfo, HardwareIt
 import type { EntityDB } from './helpers';
 import { blockDeviations, isAdjusted, isMachineOnly, sbomDeviations, blockApproval, sbomApproval } from './deviation';
 import { effectiveZones, networkDevices, deriveConduits, securityChecks, systemTarget, checklistResult, hasVector, rank, zoneSlc, conduitSlc, securityGaps, deviceSlc, deviceAssessed, COUNTERMEASURE } from './security';
+import { QUESTIONS_62443_3_3, askAbout, devicesByKind } from './iec62443Questions';
 import { FR_NAMES, REQUIREMENTS_62443_3_3, MACHINERY_REGULATION_CYBER } from './iec62443Catalog';
 
 type Block =
@@ -345,8 +346,15 @@ export function buildFds(assembly: AssemblyProject, db: EntityDB, opt: FdsOption
     out.push({ t: 'table', head: ['FR', 'Foundational requirement', 'SL-T', 'SL-A', 'Required met'], rows: res.map(r => [`FR${r.fr}`, FR_NAMES[r.fr], String(r.slt), String(r.sla), `${r.done} / ${r.required}`]) });
     if (assembly.security?.systemSltReason) out.push({ t: 'p', cls: 'muted', text: `Basis of the target: ${assembly.security.systemSltReason}` });
     const target = systemTarget(assembly);
+    // a requirement asks several questions: say which ones are not met
+    const machineDevices = devicesByKind(assembly);
+    const evidence = (id: string) => {
+        const qs = QUESTIONS_62443_3_3[id] || [];
+        const no = (answers[id]?.parts || []).flatMap((p, i) => (p === 'no' && qs[i] ? [askAbout(qs[i], machineDevices)] : []));
+        return [answers[id]?.note, no.length ? `Answered No: ${no.join(' ')}` : ''].filter(Boolean).join(' — ') || '—';
+    };
     const answered = REQUIREMENTS_62443_3_3.filter(r => r.sl <= target[r.fr - 1] || answers[r.id]);
-    if (answered.length) out.push({ t: 'table', head: ['Requirement', 'SL', 'Met', 'How / evidence'], rows: answered.map(r => [`${r.id} ${r.title}`, String(r.sl), answers[r.id] ? ANSWER[answers[r.id].status] : 'not assessed', answers[r.id]?.note || '—']) });
+    if (answered.length) out.push({ t: 'table', head: ['Requirement', 'SL', 'Met', 'How / evidence'], rows: answered.map(r => [`${r.id} ${r.title}`, String(r.sl), answers[r.id] ? ANSWER[answers[r.id].status] : 'not assessed', evidence(r.id)]) });
     const mr = assembly.security?.machinery || {};
     out.push({ t: 'h', level: 3, num: '7.7', text: 'Machinery Regulation (EU) 2023/1230 — protection against corruption' });
     out.push({ t: 'table', head: ['Requirement', 'Met', 'Notes'], rows: MACHINERY_REGULATION_CYBER.map(m => [`${m.title}: ${m.requirement}`, mr[m.id] ? ANSWER[mr[m.id].status] : 'not assessed', mr[m.id]?.note || '—']) });

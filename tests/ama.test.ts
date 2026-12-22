@@ -4,10 +4,12 @@ import { defaultLibraryFBs, defaultUnits, defaultEMs, defaultCMs, defaultAssembl
 import { mergeFromCodebase, isAdjusted, isAssemblable, contentHash, blockDeviations, sbomDeviations } from '../lib/deviation';
 import { getAssemblyDFMEA } from '../lib/helpers';
 import { buildFds, fdsToHtml } from '../lib/fds';
-import { effectiveZones, deriveConduits, securityChecks, checklistResult, levelOfY, bandY, guessPurdue, deviceSlc, proposeSlt, securityGaps, zoneSlc } from '../lib/security';
+import { effectiveZones, deriveConduits, securityChecks, checklistResult, levelOfY, bandY, guessPurdue, deviceSlc, proposeSlt, securityGaps, zoneSlc, securityVerdict, placeInLevel, levelIsConfirmed, deviceAssessed, CAPS } from '../lib/security';
+import { QUESTIONS_62443_3_3, QUESTIONS_MACHINERY, CAP_QUESTION, askAbout, devicesByKind, partAnswers, statusOfParts } from '../lib/iec62443Questions';
+import { answerQuestion, setAnswer } from '../lib/securityActions';
 import { blockApproval, blockKey, blockHash, needsApproval } from '../lib/deviation';
 import { normalizeProjectData } from '../lib/normalize';
-import { REQUIREMENTS_62443_3_3 } from '../lib/iec62443Catalog';
+import { REQUIREMENTS_62443_3_3, MACHINERY_REGULATION_CYBER } from '../lib/iec62443Catalog';
 import { releaseIssues, errorsOf, bumpVersion } from '../lib/releaseCheck';
 import { releaseBlock, revokeAcceptance } from '../lib/releaseActions';
 import { suggestFor, blockRisk, componentRisks, needsAttention, rpnBand } from '../lib/dfmeaGuide';
@@ -400,6 +402,64 @@ test('gaps: zone capability below its target', () => {
     const g = securityGaps(a).find(x => x.name === 'Machine')!;
     assert.deepEqual(g.frs, [1, 2, 3, 4, 5, 6, 7]);   // nothing declared: SL-C 0; FR5 0 too, the conduit to Remote has no firewall
     assert.equal(zoneSlc(a, a.securityZones[0]).unassessed.length, 2);
+});
+
+console.log('62443 as yes / no questions, Purdue levels');
+test('every requirement and every device capability has its questions', () => {
+    assert.deepEqual(Object.keys(QUESTIONS_62443_3_3).sort(), REQUIREMENTS_62443_3_3.map(r => r.id).sort());
+    assert.deepEqual(Object.keys(QUESTIONS_MACHINERY).sort(), MACHINERY_REGULATION_CYBER.map(r => r.id).sort());
+    assert.deepEqual(Object.keys(CAP_QUESTION).sort(), CAPS.map(c => c.id).sort());
+    const none = devicesByKind({ sbom: [], networkNodes: [] } as any);
+    for (const q of [...Object.values(QUESTIONS_62443_3_3), ...Object.values(QUESTIONS_MACHINERY)].flat()) {
+        assert.match(q, /\?$/);
+        assert.doesNotMatch(askAbout(q, none), /[{}]/);
+    }
+});
+test('questions name the devices of the machine', () => {
+    const k = devicesByKind(net());
+    assert.equal(askAbout('On {remote}, is it on?', k), 'On "Secomea remote access", is it on?');
+    assert.equal(askAbout('On {safety}, is it on?', k), 'On the safety controller, is it on?');
+    assert.match(askAbout('{plc}', { ...k, plc: ['A', 'B', 'C'] }), /all 3 PLCs/);
+});
+test('a requirement is met only when each of its questions is', () => {
+    assert.equal(statusOfParts(['yes', 'yes']), 'yes'); assert.equal(statusOfParts(['yes', 'na']), 'yes'); assert.equal(statusOfParts(['na', 'na']), 'na');
+    assert.equal(statusOfParts(['yes', null]), 'check'); assert.equal(statusOfParts(['yes', 'no', null]), 'no'); assert.equal(statusOfParts([null, undefined]), undefined);
+    // answers saved before the questions existed
+    assert.deepEqual(partAnswers({ status: 'yes' }, 2), ['yes', 'yes']);
+    assert.deepEqual(partAnswers({ status: 'no' }, 2), [undefined, undefined]);
+});
+test('answering, clearing and noting a question', () => {
+    useStore.setState({ assembly: { ...defaultAssembly, security: undefined } } as any);
+    const get = () => useStore.getState().assembly.security?.answers?.['SR 1.4b'];
+    answerQuestion('answers', 'SR 1.4b', 2, 0, 'yes'); assert.equal(get()!.status, 'check');
+    answerQuestion('answers', 'SR 1.4b', 2, 1, 'yes'); assert.equal(get()!.status, 'yes');
+    setAnswer('answers', 'SR 1.4b', { note: 'manual p. 4' }); assert.deepEqual(get()!.parts, ['yes', 'yes']);
+    answerQuestion('answers', 'SR 1.4b', 2, 0, undefined); assert.equal(get()!.status, 'check'); assert.equal(get()!.note, 'manual p. 4');
+    setAnswer('answers', 'SR 1.4b', { note: '' });
+    answerQuestion('answers', 'SR 1.4b', 2, 1, undefined); assert.equal(get(), undefined);   // cleared, not turned into a No
+});
+test('verdict: unknown while something is missing, no when something is wrong', () => {
+    const empty: any = { ...net(), networkNodes: [], networkEdges: [], sbom: [] };
+    assert.equal(securityVerdict(empty).answer, 'unknown');
+    assert.equal(securityVerdict(net()).answer, 'no');       // the office is linked straight to the PLC
+    const ok: any = { ...empty, securityZones: [{ id: 'z', name: 'M', color: '#000', slt: [1, 1, 1, 1, 1, 1, 1] }] };
+    ok.sbom = [{ id: 'x', type: 'Hardware', hardware: 'PLC', ipAddress: '10.0.0.1', securityZone: 'M', sec: { cert: [2, 2, 2, 2, 2, 2, 2] } }];
+    ok.security = { answers: Object.fromEntries(REQUIREMENTS_62443_3_3.filter(r => r.sl === 1).map(r => [r.id, { status: 'yes' }])) };
+    assert.deepEqual(securityVerdict(ok), { answer: 'yes', reasons: [] });
+    ok.security.answers['SR 1.1'] = { status: 'no' };
+    assert.equal(securityVerdict(ok).answer, 'no');
+});
+test('every finding says what to do', () => {
+    for (const f of securityChecks(net())) { assert.ok(f.todo.length > 10); assert.ok(f.step); }
+});
+test('a confirmed Purdue level holds until the device moves to another band', () => {
+    const nodes = [{ id: 'a', x: 260, y: bandY('5') + 60 }, { id: 'b', x: 260, y: bandY('1') + 60 }];
+    const [a] = placeInLevel<any>(nodes, 'a', '1', true);
+    assert.equal(levelOfY(a.y), '1'); assert.ok(levelIsConfirmed(a)); assert.ok(a.x > 260);   // beside b, not on top of it
+    assert.ok(!levelIsConfirmed({ ...a, y: bandY('0') + 60 }));
+});
+test('a device answered No everywhere counts as assessed', () => {
+    assert.ok(deviceAssessed({ sec: { caps: { auth: false } } } as any)); assert.ok(!deviceAssessed({} as any));
 });
 
 console.log(`\n${n} tests passed`);
