@@ -125,6 +125,7 @@ export function normalizeAssembly(raw: any): AssemblyProject {
         conduits: asArray(raw.conduits).filter((c: any) => c && typeof c.key === 'string'),
         security: raw.security && typeof raw.security === 'object' ? raw.security : undefined,
         gamp: raw.gamp && typeof raw.gamp === 'object' ? raw.gamp : undefined,
+        maker: raw.maker && typeof raw.maker === 'object' ? raw.maker : undefined,
         approvals: raw.approvals && typeof raw.approvals === 'object' ? raw.approvals : undefined,
     };
 }

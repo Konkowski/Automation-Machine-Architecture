@@ -14,6 +14,7 @@ import type { FunctionBlock, Unit, EquipmentModule, ControlModule, BlockBase, As
 import type { EntityDB } from './helpers';
 import { findEntityById, generateFDS } from './helpers';
 import { buildGeneratedFiles, generateBomCsv } from './codeGen';
+import { craSbomText } from './craSbom';
 
 // Canonical key order for entity JSON files: stable ordering means a change
 // to one field produces a one-line git diff instead of a reshuffled file.
@@ -345,6 +346,10 @@ export function buildGitStructure(assembly: AssemblyProject, db: EntityDB): File
         files['generated/purchasing_bom.csv'] = generateBomCsv(assembly.sbom || []);
     }
 
+    // SBOM for the CRA. Dated by day: exporting twice on the same day gives no diff
+    const today = new Date().toISOString().slice(0, 10);
+    files['sbom/machine.cdx.json'] = craSbomText(assembly, db, new Date(`${today}T00:00:00Z`));
+
     // 10. Root README — the human entry point of the repository
     files['README.md'] = [
         `# ${assembly.name}`,
@@ -363,6 +368,7 @@ export function buildGitStructure(assembly: AssemblyProject, db: EntityDB): File
         `| \`software_library/\` | Function Block riusabili (${scopedLibrary.length}) with \`.scl\` code | Git / Humans |`,
         `| \`docs/FDS.md\` | Generated Functional Design Specification | Humans |`,
         `| \`generated/\` | SCL scaffolding, PLC tags, HMI alarms, purchasing BOM | AI Agents / Purchasing |`,
+        `| \`sbom/machine.cdx.json\` | SBOM of the machine, CycloneDX 1.6 (Cyber Resilience Act) | Vulnerability scanners |`,
         `| \`assembly_state.json\` | Exact project state — re-importable in AMA | AMA |`,
         '',
         '## How to use',

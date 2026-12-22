@@ -4056,3 +4056,19 @@ a.dash-kpi { text-decoration: none; color: inherit; cursor: pointer; }
 .sec-caps th.cap-h { font-size: 0.6rem; writing-mode: vertical-rl; transform: rotate(180deg); white-space: nowrap; padding: 6px 2px; }
 .sec-caps td.cap-c { text-align: center; padding: 2px; }
 .sec-caps tr.unassessed td:first-child { box-shadow: inset 3px 0 0 var(--orange); }
+
+/* CRA SBOM panel */
+.cra-panel { border: 1px solid var(--border); border-radius: 8px; margin: 0 0 12px; }
+.cra-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; }
+.cra-toggle { display: flex; align-items: center; gap: 8px; flex: 1; background: none; border: 0; padding: 4px 0; color: inherit; font: inherit; cursor: pointer; text-align: left; }
+.cra-body { padding: 4px 12px 12px; }
+.cra-maker { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; margin-bottom: 12px; }
+.cra-maker .input { width: 100%; box-sizing: border-box; }
+.cra-checks { list-style: none; margin: 0; padding: 0; }
+.cra-checks > li { display: flex; gap: 12px; align-items: flex-start; padding: 8px 0; border-top: 1px solid var(--border); font-size: 0.85rem; }
+.cra-checks ul { margin: 4px 0 0; padding-left: 18px; }
+.cra-checks summary { cursor: pointer; font-size: 0.78rem; }
+.cra-answer { min-width: 40px; justify-content: center; text-align: center; font-weight: 700; }
+.cra-fix, .cra-note { font-size: 0.78rem; color: var(--text-muted); }
+.cra-note { margin: 8px 0 0; }
+.cra-delivered { display: flex; align-items: center; gap: 6px; font-size: 0.75rem; }
