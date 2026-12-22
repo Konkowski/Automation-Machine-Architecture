@@ -4,7 +4,7 @@ import { defaultLibraryFBs, defaultUnits, defaultEMs, defaultCMs, defaultAssembl
 import { mergeFromCodebase, isAdjusted, isAssemblable, contentHash, blockDeviations, sbomDeviations } from '../lib/deviation';
 import { getAssemblyDFMEA } from '../lib/helpers';
 import { buildFds, fdsToHtml } from '../lib/fds';
-import { effectiveZones, deriveConduits, securityChecks, checklistResult, levelOfY, bandY, guessPurdue, deviceSlc, proposeSlt, securityGaps, zoneSlc, securityVerdict, placeInLevel, levelIsConfirmed, deviceAssessed, CAPS } from '../lib/security';
+import { effectiveZones, deriveConduits, securityChecks, checklistResult, levelOfY, bandY, guessPurdue, deviceSlc, proposeSlt, securityGaps, zoneSlc, securityVerdict, placeInLevel, startLevels, levelIsConfirmed, deviceAssessed, CAPS } from '../lib/security';
 import { QUESTIONS_62443_3_3, QUESTIONS_MACHINERY, CAP_QUESTION, askAbout, devicesByKind, partAnswers, statusOfParts } from '../lib/iec62443Questions';
 import { answerQuestion, setAnswer } from '../lib/securityActions';
 import { blockApproval, blockKey, blockHash, needsApproval } from '../lib/deviation';
@@ -457,6 +457,21 @@ test('a confirmed Purdue level holds until the device moves to another band', ()
     const [a] = placeInLevel<any>(nodes, 'a', '1', true);
     assert.equal(levelOfY(a.y), '1'); assert.ok(levelIsConfirmed(a)); assert.ok(a.x > 260);   // beside b, not on top of it
     assert.ok(!levelIsConfirmed({ ...a, y: bandY('0') + 60 }));
+});
+test('a map drawn without levels starts from the names; saved levels are never moved', () => {
+    const row = (id: string, hardware: string) => ({ id, type: 'Hardware', hardware, firmware: '', quantity: 1, notes: '' });
+    const sbom: any[] = [row('p', 'PLC S7-1500'), row('h', 'HMI panel'), row('d', 'Drive G120')];
+    const at = (p: number, h: number, d: number): any[] => [{ id: '1', sbomId: 'p', x: 0, y: p }, { id: '2', sbomId: 'h', x: 0, y: h }, { id: '3', sbomId: 'd', x: 0, y: d }];
+    const levels = (n: any[]) => n.map(x => levelOfY(x.y));
+    const drawn = startLevels(at(40, 190, 350), sbom);
+    assert.deepEqual(levels(drawn), ['1', '2', '0']); assert.ok(drawn.every(n => !levelIsConfirmed(n)));   // still to be confirmed
+    assert.equal(startLevels(drawn, sbom), drawn);                        // second load: nothing moves
+    const saved = at(40, bandY('2') + 60, bandY('0') + 60);
+    assert.equal(startLevels(saved, sbom), saved);                        // has levels, even if one looks wrong
+    const confirmed = at(60, 190, 350); confirmed[0].levelConfirmed = '5';
+    assert.equal(startLevels(confirmed, sbom), confirmed);
+    assert.deepEqual(levels(normalizeProjectData({ assembly: { sbom, networkNodes: at(40, 190, 350) } }).assembly.networkNodes!), ['1', '2', '0']);
+    assert.ok(levels(defaultAssembly.networkNodes!).every(l => l !== '5'));
 });
 test('a device answered No everywhere counts as assessed', () => {
     assert.ok(deviceAssessed({ sec: { caps: { auth: false } } } as any)); assert.ok(!deviceAssessed({} as any));

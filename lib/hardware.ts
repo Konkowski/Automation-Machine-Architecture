@@ -7,6 +7,7 @@
 // ============================================================
 import type { HardwareItem, BomItemType, SecurityZone } from '../types/machine';
 import { generateId } from './helpers';
+import { startLevels } from './security';
 
 export interface HardwareSet { sbom: HardwareItem[]; nodes: any[]; edges: any[]; zones?: SecurityZone[] }
 
@@ -81,7 +82,7 @@ export function parseHardware(text: string | undefined): HardwareSet {
             ...h, id: h.id || generateId(), type: h.type || 'Hardware', hardware: h.hardware || '', firmware: h.firmware || '',
             quantity: Number.isFinite(h.quantity) ? h.quantity : 1, notes: h.notes || '',
         })) as HardwareItem[];
-        return { sbom, nodes: Array.isArray(j.nodes) ? j.nodes : [], edges: Array.isArray(j.edges) ? j.edges : [], zones: Array.isArray(j.zones) ? j.zones.filter((z: any) => z && z.id && z.name) : [] };
+        return { sbom, nodes: startLevels((Array.isArray(j.nodes) ? j.nodes : []).filter((n: any) => n && typeof n === 'object'), sbom), edges: Array.isArray(j.edges) ? j.edges : [], zones: Array.isArray(j.zones) ? j.zones.filter((z: any) => z && z.id && z.name) : [] };
     } catch { return emptyHardware(); }
 }
 

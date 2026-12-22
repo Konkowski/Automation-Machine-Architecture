@@ -9,7 +9,7 @@ import { Plus, Trash2, Cpu, HardDrive, Wifi, Server, MonitorSmartphone, Shield, 
 import { generateId } from '../lib/helpers';
 import { newSbomItem } from '../lib/hardware';
 import { CommitInput } from './CommitInput';
-import { PURDUE_LEVELS, BAND_H, bandY, levelOfY, guessPurdue, effectiveZones, zoneOfRow, vectorMax, hasVector, sideOf, PURDUE_SIDES, bypassesDmz, placeInLevel, levelIsConfirmed } from '../lib/security';
+import { PURDUE_LEVELS, BAND_H, bandY, levelOfY, guessPurdue, effectiveZones, zoneOfRow, vectorMax, hasVector, sideOf, PURDUE_SIDES, bypassesDmz, placeInLevel, arrangeByLevel, levelIsConfirmed } from '../lib/security';
 import type { PurdueLevel } from '../types/machine';
 import { addZone, updateZone, deleteZone, setRowZone } from '../lib/securityActions';
 import { useNavigate } from 'react-router-dom';
@@ -486,18 +486,10 @@ export const NetworkTopology: React.FC<NetworkTopologyProps> = ({ sbom }) => {
     const arrangeByPurdue = () => {
         if (!nodes.length) return;
         if (!confirm('Place every device on the map in the band of its Purdue level?\n\nLevels you confirmed are kept. The others are guessed from the name: check them afterwards.')) return;
-        const groups = new Map<PurdueLevel, TopoNode[]>();
-        for (const n of nodes) {
+        const placed = arrangeByLevel(nodes, n => {
             const row = sbom.find(i => i.id === n.sbomId);
-            const lvl = row && !levelIsConfirmed(n) ? guessPurdue(row) : levelOfY(n.y);
-            groups.set(lvl, [...(groups.get(lvl) || []), n]);
-        }
-        const placed: TopoNode[] = [];
-        for (const [lvl, list] of groups) {
-            list.sort((a, b) => (zoneOfNode(a)?.name || '~').localeCompare(zoneOfNode(b)?.name || '~') || a.label.localeCompare(b.label));
-            const perRow = list.length <= 8 ? list.length : Math.ceil(list.length / 2);
-            list.forEach((n, i) => placed.push({ ...n, x: 260 + (i % perRow) * (NODE_W + 50), y: bandY(lvl) + 60 + Math.floor(i / perRow) * (NODE_H + 40) }));
-        }
+            return row && !levelIsConfirmed(n) ? guessPurdue(row) : levelOfY(n.y);
+        }, n => zoneOfNode(n)?.name || '~');
         persist(placed, edges);
         setShowPurdue(true);
         centerCanvas(placed);

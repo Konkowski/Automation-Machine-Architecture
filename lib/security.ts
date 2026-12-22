@@ -83,6 +83,34 @@ export function guessPurdue(h: Pick<HardwareItem, 'hardware' | 'type' | 'supplie
     return h.type === 'Software' ? '2' : '1';
 }
 
+/** Places every node in the band of its level, grouped by `group` (zone) and name, two rows when a band is crowded. */
+export function arrangeByLevel<T extends MapNode & { label?: string }>(nodes: T[], levelOf: (n: T) => PurdueLevel, group: (n: T) => string = () => ''): T[] {
+    const placed = new Map<string, T>();
+    for (const { level } of PURDUE_LEVELS) {
+        const list = nodes.filter(n => levelOf(n) === level)
+            .sort((a, b) => group(a).localeCompare(group(b)) || String(a.label || '').localeCompare(String(b.label || '')));
+        const perRow = list.length <= 8 ? list.length : Math.ceil(list.length / 2);
+        list.forEach((n, i) => placed.set(n.id, { ...n, x: 260 + (i % perRow) * NODE_STEP, y: bandY(level) + 60 + Math.floor(i / perRow) * (NODE_H + 40) }));
+    }
+    return nodes.map(n => placed.get(n.id) || n);
+}
+
+/**
+ * A map drawn without levels (an import, an older file) starts from the level each name suggests, to be
+ * confirmed by a person. It counts as "without levels" only when nobody confirmed one, no device sits at
+ * level 0 or 1, and a machine device sits at level 5, where such maps start. Any other map stays as saved.
+ */
+export function startLevels(nodes: any[], sbom: HardwareItem[], zones: SecurityZone[] = []): any[] {
+    const rows = new Map(sbom.map(r => [r.id, r]));
+    const known = nodes.filter(n => typeof n.y === 'number' && rows.has(n.sbomId));
+    const guess = (n: any) => guessPurdue(rows.get(n.sbomId)!);
+    const without = known.some(n => levelOfY(n.y) === '5' && rank(guess(n)) <= 2)
+        && !known.some(n => n.levelConfirmed !== undefined || rank(levelOfY(n.y)) <= 1);
+    if (!without) return nodes;
+    const placed = new Map(arrangeByLevel(known, guess, n => zoneOfRow(zones, rows.get(n.sbomId))?.name || rows.get(n.sbomId)!.securityZone || '~').map(n => [n.id, n]));
+    return nodes.map(n => placed.get(n.id) || n);
+}
+
 // ─── Zone colours ───────────────────────────────────────────
 export const ZONE_COLORS = ['#3b82f6', '#22c55e', '#f59e0b', '#a855f7', '#ef4444', '#14b8a6', '#ec4899', '#eab308', '#6366f1', '#f97316'];
 export const nextZoneColor = (zones: SecurityZone[]) => ZONE_COLORS.find(c => !zones.some(z => z.color === c)) || ZONE_COLORS[zones.length % ZONE_COLORS.length];

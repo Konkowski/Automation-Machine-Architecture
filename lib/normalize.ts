@@ -11,6 +11,7 @@ import type {
     FunctionBlock, Unit, EquipmentModule, ControlModule,
 } from '../types/machine';
 import { generateId } from './helpers';
+import { startLevels } from './security';
 
 /** Bump when the saved-file shape changes and add a migration below. */
 export const PROJECT_SCHEMA_VERSION = 1;
@@ -110,6 +111,8 @@ export function emptyAssembly(name = 'No Project', description = 'Empty workspac
 
 export function normalizeAssembly(raw: any): AssemblyProject {
     if (!raw || typeof raw !== 'object') return emptyAssembly();
+    const sbom = withIds(asArray(raw.sbom));
+    const securityZones = asArray(raw.securityZones).filter((z: any) => z && typeof z.id === 'string' && typeof z.name === 'string');
     return {
         id: asString(raw.id) || generateId(),
         name: asString(raw.name, 'Project'),
@@ -117,11 +120,11 @@ export function normalizeAssembly(raw: any): AssemblyProject {
         secondaryDescription: asString(raw.secondaryDescription),
         version: asString(raw.version, '1.0.0'),
         tree: normalizeTree(raw.tree),
-        sbom: withIds(asArray(raw.sbom)),
+        sbom,
         sbomRemoved: asArray(raw.sbomRemoved).filter((r: any) => r && typeof r.partId === 'string').map((r: any) => ({ partId: r.partId, label: asString(r.label, r.partId) })),
-        networkNodes: asArray(raw.networkNodes).filter(n => n && typeof n === 'object'),
+        networkNodes: startLevels(asArray(raw.networkNodes).filter(n => n && typeof n === 'object'), sbom, securityZones),
         networkEdges: asArray(raw.networkEdges).filter(e => e && typeof e === 'object'),
-        securityZones: asArray(raw.securityZones).filter((z: any) => z && typeof z.id === 'string' && typeof z.name === 'string'),
+        securityZones,
         conduits: asArray(raw.conduits).filter((c: any) => c && typeof c.key === 'string'),
         security: raw.security && typeof raw.security === 'object' ? raw.security : undefined,
         gamp: raw.gamp && typeof raw.gamp === 'object' ? raw.gamp : undefined,

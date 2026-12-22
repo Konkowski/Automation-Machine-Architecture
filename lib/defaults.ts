@@ -156,10 +156,10 @@ export const defaultAssembly: AssemblyProject = {
         { id: 'demo-hw-hmi', type: 'Hardware', hardware: 'HMI panel 7"', firmware: 'v1.4', quantity: 1, notes: 'Operator panel', ipAddress: '192.168.10.20', securityZone: 'Zone 2 - Operator' },
     ],
     networkNodes: [
-        { id: 'demo-tn-plc', sbomId: 'demo-hw-plc', x: 300, y: 60, label: 'Demo PLC controller', ip: '192.168.10.1', type: 'Hardware', note: 'Main controller' },
-        { id: 'demo-tn-switch', sbomId: 'demo-hw-switch', x: 300, y: 200, label: 'Managed switch 8-port', ip: '192.168.10.254', type: 'Network', note: 'Machine network' },
-        { id: 'demo-tn-drive', sbomId: 'demo-hw-drive', x: 100, y: 340, label: 'Frequency drive 0.37 kW', ip: '192.168.10.11', type: 'Hardware', note: 'Conveyor drive' },
-        { id: 'demo-tn-hmi', sbomId: 'demo-hw-hmi', x: 500, y: 340, label: 'HMI panel 7"', ip: '192.168.10.20', type: 'Hardware', note: 'Operator panel' },
+        { id: 'demo-tn-plc', sbomId: 'demo-hw-plc', x: 260, y: 1660, label: 'Demo PLC controller', ip: '192.168.10.1', type: 'Hardware', note: 'Main controller' },
+        { id: 'demo-tn-switch', sbomId: 'demo-hw-switch', x: 470, y: 1660, label: 'Managed switch 8-port', ip: '192.168.10.254', type: 'Network', note: 'Machine network' },
+        { id: 'demo-tn-drive', sbomId: 'demo-hw-drive', x: 260, y: 1980, label: 'Frequency drive 0.37 kW', ip: '192.168.10.11', type: 'Hardware', note: 'Conveyor drive' },
+        { id: 'demo-tn-hmi', sbomId: 'demo-hw-hmi', x: 260, y: 1340, label: 'HMI panel 7"', ip: '192.168.10.20', type: 'Hardware', note: 'Operator panel' },
     ],
     networkEdges: [
         { id: 'demo-te-1', source: 'demo-tn-plc', target: 'demo-tn-switch', protocol: 'EtherNet/IP', sourcePort: '44818', targetPort: '44818', subnetMask: '255.255.255.0', gateway: '192.168.10.254', isEncrypted: false, isFirewalled: false },
