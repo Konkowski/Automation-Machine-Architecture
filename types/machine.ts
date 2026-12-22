@@ -339,6 +339,8 @@ export interface DeviceSecurity {
   caps?: Record<string, boolean>;
   /** Preset the capabilities came from (to show that they still need checking against the datasheet). */
   preset?: string;
+  /** A person compared the answers filled in by the preset with the datasheet. */
+  presetConfirmed?: boolean;
 }
 
 export interface ConduitInfo extends SecurityDecision {
@@ -348,7 +350,13 @@ export interface ConduitInfo extends SecurityDecision {
 }
 
 export type ChecklistStatus = 'yes' | 'no' | 'check' | 'na';
-export interface ChecklistAnswer { status: ChecklistStatus; note?: string; by?: string; date?: string }
+export interface ChecklistAnswer {
+  /** Status of the whole requirement (worked out from `parts` when there are any). */
+  status: ChecklistStatus;
+  /** One answer per yes / no question, for a requirement that asks more than one (null = not answered). */
+  parts?: (ChecklistStatus | null)[];
+  note?: string; by?: string; date?: string;
+}
 
 export interface SecurityAssessment {
   /** Target level of the whole machine per FR; empty = the highest zone target. */
