@@ -1,0 +1,49 @@
+/* Preview only: makes the desktop layout usable on a phone. */
+.pv-bar { display: flex; flex: none; background: #0b1016; border-top: 1px solid #2a3542; padding: 6px 6px 8px; gap: 4px; }
+.pv-bar button { flex: 1 1 0; min-width: 0; min-height: 48px; border: 0; border-radius: 10px; background: none; color: #b9c5d1; font: 600 13px/1.2 Inter, system-ui, sans-serif; }
+.pv-bar button.on { background: #2dd4bf; color: #06201d; }
+.pv-bar button:focus-visible { outline: 2px solid #fff; }
+.pv-note { flex: none; margin: 0; padding: 7px 14px; background: #12303a; color: #d5f3ee; font: 13px/1.4 Inter, system-ui, sans-serif; }
+html, body { height: 100%; margin: 0; overflow: hidden; }
+#root { height: 100dvh; display: flex; flex-direction: column; }
+#root > .pv-app { flex: 1; min-height: 0; overflow: hidden; }
+.pv-app .app-shell-v2 { height: 100% !important; }
+.pv-dlg { position: fixed; inset: 0; z-index: 99999; background: #0b1016; color: #e5edf4; display: flex; flex-direction: column; padding: 14px; gap: 10px; font: 15px/1.45 Inter, system-ui, sans-serif; }
+.pv-dlg pre { flex: 1; overflow: auto; margin: 0; padding: 12px; background: #121a23; border-radius: 8px; font: 13px/1.5 'JetBrains Mono', monospace; }
+.pv-dlg div { display: flex; gap: 8px; }
+.pv-dlg button { flex: 1; min-height: 46px; border: 0; border-radius: 10px; background: #2dd4bf; color: #06201d; font: 600 15px Inter, system-ui, sans-serif; }
+@media (max-width: 760px) {
+  .app-shell-v2 input, .app-shell-v2 select, .app-shell-v2 textarea { font-size: 16px !important; }
+  .title-search, .topbar-project, .topbar-brand span, .app-statusbar { display: none !important; }
+  .app-topbar .mode-switch button { white-space: nowrap; }
+  .ribbon > :not(:first-child) { display: none !important; }
+  .ribbon-tabs, .ribbon > :first-child { overflow-x: auto; }
+  .ribbon-tab { white-space: nowrap; flex: none; }
+  .main-content, .main-content > * { max-width: 100vw; }
+  .main-content .page-container, .sec-page { padding: 14px 14px 40px !important; }
+  .page-header { flex-wrap: wrap; }
+  .sec-page .page-header > div { flex: 1 1 100%; }
+  .asm-page { overflow-y: auto; }
+  .asm-header { flex-direction: column; align-items: stretch !important; gap: 10px; }
+  .asm-header .level-segmented { overflow-x: auto; }
+  .asm-content { flex-direction: column; overflow: visible !important; }
+  .asm-lib-panel, .asm-tree-panel, .asm-detail-panel { width: 100% !important; max-width: none !important; min-height: 320px; border-right: 0 !important; }
+  .cra-head { flex-wrap: wrap; }
+  .asm-content > div > div:first-child, .asm-content > div > div > div { flex-wrap: wrap; }
+  .sbom-table { display: block; overflow-x: auto; }
+  .sbom-table tbody, .sbom-table thead { min-width: 1000px; }
+  .sec-table { display: block; overflow-x: auto; }
+  .main-content { padding: 0 !important; }
+  .main-content > div:not(.asm-page):not(.sec-page) { padding: 14px 14px 40px !important; }
+  .asm-header { display: flex; flex-direction: column !important; align-items: stretch !important; }
+  .asm-header > * { width: 100%; }
+  .asm-header .level-segmented { width: 100%; }
+  .sec-page table { width: 100%; table-layout: fixed; }
+  .sec-page table.sec-table { table-layout: auto; }
+  .sec-page table select { width: 100%; min-width: 0; }
+  .sec-page .card-body, .sec-page .card-header { padding: 14px !important; }
+  .fold-body { padding: 4px 10px 12px; }
+  .asm-header > div { flex-wrap: wrap; gap: 10px; }
+  .asm-page { height: 100%; margin: 0 !important; width: 100%; }
+  .sec-tools, .sec-tools > * { flex-wrap: wrap; max-width: 100%; }
+}
