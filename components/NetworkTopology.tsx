@@ -1216,7 +1216,7 @@ export const NetworkTopology: React.FC<NetworkTopologyProps> = ({ sbom }) => {
                 )}
                 {showPurdue && dragLevel && <div className="purdue-drop">Release here: level <b>{dragLevel}</b>, {PURDUE_LEVELS.find(l => l.level === dragLevel)!.name}</div>}
                 {showPurdue && !dragLevel && edges.some(isBypass) && (
-                    <div className="purdue-alert"><b>{edges.filter(isBypass).length} link(s) in red:</b> the office network (levels 4 and 5) is linked straight to the machine. The link must pass through a device at level 3.5 (firewall, gateway).</div>
+                    <div className="purdue-alert"><b>{edges.filter(isBypass).length} link(s) in red</b> skip the DMZ: they must pass through level 3.5.</div>
                 )}
 
                 {/* Viewport controls — same as the Albero diagram */}

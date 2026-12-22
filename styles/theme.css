@@ -1898,7 +1898,7 @@ tbody tr:last-child td {
 .asm-page {
   display: flex;
   flex-direction: column;
-  height: calc(100vh - 48px);
+  height: calc(100% + 48px); /* fills the page: 48px are the negative margins */
   margin: -24px;
 }
 
@@ -4147,8 +4147,8 @@ a.dash-kpi { text-decoration: none; color: inherit; cursor: pointer; }
 .purdue-rail b { font-size: 1.35rem; min-width: 32px; text-align: center; }
 .purdue-rail strong { display: block; font-size: 0.78rem; line-height: 1.2; color: var(--text); }
 .purdue-rail small { display: block; margin-top: 2px; font-size: 0.68rem; line-height: 1.25; color: var(--text-secondary); }
-.purdue-drop, .purdue-alert { position: absolute; top: 12px; left: 206px; max-width: 460px; padding: 8px 14px; border-radius: 8px; font-size: 0.82rem; pointer-events: none; z-index: 5; }
-.purdue-drop { background: #0f766e; color: #fff; } .purdue-alert { top: auto; bottom: 12px; background: #4c1023; border: 1px solid #ff4d6d; color: #ffe1e7; }
+.purdue-drop, .purdue-alert { position: absolute; top: 10px; left: 206px; max-width: calc(100% - 750px); min-width: 260px; padding: 8px 14px; border-radius: 8px; font-size: 0.82rem; pointer-events: none; z-index: 5; }
+.purdue-drop { background: #0f766e; color: #fff; } .purdue-alert { background: #4c1023; border: 1px solid #ff4d6d; color: #ffe1e7; }
 .purdue-ask { display: flex; flex-direction: column; gap: 6px; padding: 8px 0 8px 10px; border-left: 4px solid; font-size: 0.8rem; color: var(--text); }
 .purdue-ask small { display: block; color: var(--text-secondary); font-size: 0.7rem; } .purdue-ask small.t-orange { color: var(--orange); }
 .purdue-ask button { padding: 6px; border: 1px solid #55606b; border-radius: 5px; background: var(--bg); color: var(--text); font: inherit; font-weight: 600; cursor: pointer; } .purdue-ask button.on { background: #0f766e; border-color: #14b8a6; color: #fff; }
